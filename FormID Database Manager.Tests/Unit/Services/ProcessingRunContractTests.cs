@@ -9,7 +9,7 @@ namespace FormID_Database_Manager.Tests.Unit.Services;
 
 /// <summary>
 ///     Covers the Processing Run request and failure contracts: what a request captures, which invariants its
-///     constructor guards, and the exact words an unresolvable master reaches the user as.
+///     constructor guards, and the diagnostic contract of <see cref="UnresolvableMasterException" />.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -21,11 +21,10 @@ namespace FormID_Database_Manager.Tests.Unit.Services;
 ///         selection invariants that share one parameter.
 ///     </para>
 ///     <para>
-///         The unresolvable master sentences are still user-facing — the User Workflow shows that failure unwrapped,
-///         without the generic processing-error prefix (ADR-0006) — and they travel as the exception's message, so
-///         they belong beside the type that builds them. An unresolvable master is worded two ways because the
-///         underlying failure sometimes names the master and sometimes does not, and each variant tells the user to
-///         look at a different thing. Both are pinned.
+///         <see cref="UnresolvableMasterException" /> carries the Plugin and optional master facts together with
+///         concise diagnostic text on <see cref="Exception.Message" />; the user-facing wording lives in
+///         <see cref="ProcessingRunPresentation" /> and is pinned by <see cref="ProcessingRunPresentationTests" />
+///         (ADR-0006, ADR-0007).
 ///     </para>
 /// </remarks>
 public sealed class ProcessingRunContractTests
@@ -257,39 +256,64 @@ public sealed class ProcessingRunContractTests
     }
 
     /// <summary>
-    ///     Verifies the wording of an unresolvable master the underlying failure named, which points the user at the
-    ///     Data directory that must supply it.
+    ///     Verifies that an unresolvable master carrying a master name preserves its facts and builds concise
+    ///     diagnostic text rather than user-facing prose.
     /// </summary>
-    /// <remarks>
-    ///     ADR-0006, issue #52. The wording deliberately stays on the Data directory rather than the Plugin, because
-    ///     pointing the user at the Plugin would send them to fix something that is not broken. Processing Run
-    ///     Presentation renders this message unwrapped for the same reason: burying it behind the generic prefix would waste the one piece
-    ///     of information the failure exists to deliver.
-    /// </remarks>
     [Fact]
-    public void UnresolvableMasterException_NamedMaster_NamesItAndTheDataDirectoryThatMustSupplyIt()
+    public void UnresolvableMasterException_NamedMaster_PreservesFactsAndBuildsDiagnosticMessage()
     {
-        var exception = new UnresolvableMasterException("User.esp", "Starfield.esm");
+        var inner = new InvalidOperationException("missing master");
+        var exception = new UnresolvableMasterException("User.esp", "Starfield.esm", inner);
 
-        Assert.Equal(
-            "Could not resolve 'Starfield.esm', a master file declared by User.esp. This game separates master " +
-            "files by type in the load order, so that master must be present in the Data directory being " +
-            "processed before any selected plugin can be read.",
-            exception.Message);
+        Assert.Equal("User.esp", exception.PluginName);
+        Assert.Equal("Starfield.esm", exception.MasterName);
+        Assert.Same(inner, exception.InnerException);
+        Assert.Equal("Unresolvable master 'Starfield.esm' declared by User.esp.", exception.Message);
     }
 
     /// <summary>
-    ///     Verifies the wording for the case where the underlying failure named no individual master, which reports
-    ///     that no master file was found at all rather than naming one it never learned.
+    ///     Verifies that an unresolvable master without a named master preserves its facts and builds concise
+    ///     diagnostic text rather than naming a master it never learned.
     /// </summary>
     [Fact]
-    public void UnresolvableMasterException_WithoutANamedMaster_ReportsThatNoMasterFileWasFound()
+    public void UnresolvableMasterException_WithoutANamedMaster_PreservesFactsAndBuildsDiagnosticMessage()
     {
         var exception = new UnresolvableMasterException("User.esp", null);
 
-        Assert.Equal(
-            "Could not resolve the master files declared by User.esp. This game separates master files by type " +
-            "in the load order, but no master file was found in the Data directory being processed.",
-            exception.Message);
+        Assert.Equal("User.esp", exception.PluginName);
+        Assert.Null(exception.MasterName);
+        Assert.Equal("Unresolvable master files declared by User.esp.", exception.Message);
+    }
+
+    /// <summary>
+    ///     Verifies that a blank Plugin name is rejected before message construction.
+    /// </summary>
+    /// <param name="pluginName">The invalid Plugin name.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void UnresolvableMasterException_BlankPluginName_ThrowsArgumentException(string? pluginName)
+    {
+        var exception = Assert.ThrowsAny<ArgumentException>(() =>
+            new UnresolvableMasterException(pluginName!, "Starfield.esm"));
+
+        Assert.Equal("pluginName", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies that a non-null blank master name is rejected before message construction, while
+    ///     <see langword="null" /> remains valid for an unnamed master failure.
+    /// </summary>
+    /// <param name="masterName">The invalid non-null master name.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void UnresolvableMasterException_BlankMasterName_ThrowsArgumentException(string masterName)
+    {
+        var exception = Assert.Throws<ArgumentException>(() =>
+            new UnresolvableMasterException("User.esp", masterName));
+
+        Assert.Equal("masterName", exception.ParamName);
     }
 }

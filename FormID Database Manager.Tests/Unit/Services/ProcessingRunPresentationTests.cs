@@ -738,16 +738,17 @@ public sealed class ProcessingRunPresentationTests
     }
 
     /// <summary>
-    ///     Pins that an Unresolvable Master reaches the user as its own message, unwrapped, because that message already
-    ///     names the missing master and the directory that must supply it (ADR-0006).
+    ///     Pins the sentence an Unresolvable Master with a named master reaches the user as: rendered directly from its
+    ///     Plugin and master facts without the generic prefix, pointing at the Data directory that must supply the
+    ///     master (ADR-0006).
     /// </summary>
     /// <remarks>
-    ///     Issue #103, under parent #102. The expected sentence is written out rather than read back from the exception,
-    ///     so this pins the whole sentence the user reads and cannot pass because the renderer echoed whatever it was
-    ///     given. The exception's own wording is pinned by <c>ProcessingRunContractTests</c>.
+    ///     Issue #103, under parent #102. The wording deliberately stays on the Data directory rather than the Plugin,
+    ///     because pointing the user at the Plugin would send them to fix something that is not broken. The expected
+    ///     sentence is written out verbatim so this pins the exact prose the user reads.
     /// </remarks>
     [Fact]
-    public void RenderFailure_UnresolvableMaster_RendersTheExceptionMessageUnwrapped()
+    public void RenderFailure_UnresolvableMasterWithNamedMaster_NamesTheMasterAndTheDataDirectory()
     {
         var rendered = ProcessingRunPresentation.RenderFailure(
             new UnresolvableMasterException("User.esp", "Starfield.esm"));
@@ -758,6 +759,24 @@ public sealed class ProcessingRunPresentationTests
                 "Could not resolve 'Starfield.esm', a master file declared by User.esp. This game separates master " +
                 "files by type in the load order, so that master must be present in the Data directory being " +
                 "processed before any selected plugin can be read."),
+            rendered);
+    }
+
+    /// <summary>
+    ///     Pins the sentence an Unresolvable Master without a named master reaches the user as, reporting that no
+    ///     master file was found in the Data directory rather than naming a master it never learned (ADR-0006).
+    /// </summary>
+    [Fact]
+    public void RenderFailure_UnresolvableMasterWithoutNamedMaster_ReportsThatNoMasterFileWasFound()
+    {
+        var rendered = ProcessingRunPresentation.RenderFailure(
+            new UnresolvableMasterException("User.esp", null));
+
+        Assert.Equal(
+            new RenderedMessage(
+                MessageList.Error,
+                "Could not resolve the master files declared by User.esp. This game separates master files by type " +
+                "in the load order, but no master file was found in the Data directory being processed."),
             rendered);
     }
 

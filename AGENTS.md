@@ -40,11 +40,11 @@ renaming Core members or changing project boundaries. In particular:
 - `FormIdRecordStore.cs` is the only production source file that may reference `Microsoft.Data.Sqlite`.
 - `ProcessingRun` owns Store opening, optimization, and disposal; `PluginIngestion` owns load-order, Plugin reader, and
   Data-path adapters.
-- Only 5 Core adapter files (`EntryExtraction.cs`, `GameInstallationProbe.cs`, `GameLoadOrderEnvironment.cs`,
-  `MutagenPluginReader.cs`, and `SupportedGameReleases.cs`) may reference Mutagen sub-namespaces beyond
-  `Mutagen.Bethesda` (`GameRelease`) or `Loqui` (ADR-0015, ADR-0017). Plugin Ingestion reads Plugins only through
-  `IPluginReader`, keeping Mutagen record types, Mutagen exceptions, `EntryExtraction`, `NestedCancellation`, and the
-  Unresolvable Master classification behind it in `MutagenPluginReader`.
+- Only 6 Core adapter files (`EntryExtraction.cs`, `GameInstallationProbe.cs`, `GameLoadOrderEnvironment.cs`,
+  `MutagenPluginReader.cs`, `PluginReadFailureClassifier.cs`, and `SupportedGameReleases.cs`) may reference Mutagen
+  sub-namespaces beyond `Mutagen.Bethesda` (`GameRelease`) or `Loqui` (ADR-0015, ADR-0017). Plugin Ingestion reads
+  Plugins only through `IPluginReader`, keeping Mutagen record types, Mutagen exceptions, `EntryExtraction`,
+  `PluginReadFailureClassifier`, and the Unresolvable Master classification behind the seam.
 - `FormIdTextIngestion` owns reading, parsing, and counting a FormID text file, and the file's import progress. The
   Store persists only the rows it is handed through the text-row writer role (ADR-0001, ADR-0007).
 - A closed string-literal scanner enforces that the 8 non-Presentation workflow, run, and ingestion files

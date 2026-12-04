@@ -78,6 +78,14 @@ Cancellation is unchanged. `NestedCancellation.RethrowIfPresent` runs before any
 runtime type name is reachable only by a record that breaks Mutagen's contract, such as a test double, and dropping or
 warning there would cost FormID coverage over a missing third label (ADR-0004).
 
+> Note (2026-12-04): The classification rules above and nested-cancellation unwrapping moved out of
+> `MutagenPluginReader` and `NestedCancellation.cs` (which is deleted) into a pure static behind-the-seam module,
+> `PluginReadFailureClassifier` (`Core/Services/PluginReadFailureClassifier.cs`). Both `MutagenPluginReader` and
+> `EntryExtraction` now call downward into `PluginReadFailureClassifier`, removing the `MutagenPluginReader` ↔
+> `EntryExtraction` cycle while preserving every classification rule. When a classified cause carries a blank message,
+> `PluginReadFailureClassifier` falls back to its exception type name so downstream diagnostic contracts remain
+> non-blank.
+
 ## Considered options
 
 - **Keep three phase-based rules and record why each is shaped as it is.** Rejected. The cases in #127 show the same

@@ -25,25 +25,18 @@ internal sealed class UnrecognizedPluginReadFailureException : Exception
     ///     <paramref name="innerException" />'s own message when an enrichment wrapper carries wording of its own.
     /// </param>
     /// <param name="innerException">The original failure, kept whole for diagnostics.</param>
-    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="phase" /> is not defined.</exception>
-    /// <exception cref="ArgumentNullException">
-    ///     <paramref name="diagnosticMessage" /> or <paramref name="innerException" /> is null.
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="pluginName" /> or <paramref name="diagnosticMessage" /> is null or blank.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="phase" /> is not defined.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="innerException" /> is null.</exception>
     public UnrecognizedPluginReadFailureException(
         string pluginName,
         PluginReadPhase phase,
         string diagnosticMessage,
         Exception innerException)
-        : base(diagnosticMessage, innerException)
+        : base(ValidateArguments(pluginName, phase, diagnosticMessage, innerException), innerException)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
-        PluginReadPhaseGuard.ThrowIfUndefined(phase);
-        // Checked here because Exception's constructor accepts a null message and substitutes its own default text,
-        // which would put a sentence about nothing in the place of the cause.
-        ArgumentNullException.ThrowIfNull(diagnosticMessage);
-        ArgumentNullException.ThrowIfNull(innerException);
-
         PluginName = pluginName;
         Phase = phase;
     }
@@ -57,4 +50,19 @@ internal sealed class UnrecognizedPluginReadFailureException : Exception
     ///     The Plugin-read phase the failure arrived in.
     /// </summary>
     public PluginReadPhase Phase { get; }
+
+    private static string ValidateArguments(
+        string pluginName,
+        PluginReadPhase phase,
+        string diagnosticMessage,
+        Exception innerException)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
+        PluginReadPhaseGuard.ThrowIfUndefined(phase);
+        // Checked before Exception's constructor, which accepts a null or blank message and substitutes default text
+        // or empty prose in place of the cause.
+        ArgumentException.ThrowIfNullOrWhiteSpace(diagnosticMessage);
+        ArgumentNullException.ThrowIfNull(innerException);
+        return diagnosticMessage;
+    }
 }

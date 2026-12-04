@@ -216,7 +216,7 @@ internal sealed class PluginIngestion : IPluginIngestion
             // failure raised by the same call is not caught here and fails the whole plan.
             return new PlannedPluginFailure(
                 readyPlugin.PluginName,
-                new PluginReadDiagnostic(ex.Phase, ex.DiagnosticMessage));
+                new PluginReadDiagnostic(ex.Phase, ex.Message));
         }
 
         // Nothing runs between opening and releasing the Plugin, because opening it was the entire question.
@@ -367,7 +367,7 @@ internal sealed class PluginIngestion : IPluginIngestion
     {
         return new FailedPlugin(
             pluginName,
-            new PluginReadDiagnostic(exception.Phase, exception.DiagnosticMessage));
+            new PluginReadDiagnostic(exception.Phase, exception.Message));
     }
 
     /// <summary>

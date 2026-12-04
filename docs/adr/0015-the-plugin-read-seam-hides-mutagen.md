@@ -65,6 +65,13 @@ one to Entry Extraction. An architecture review on 2026-10-30 found what that le
   > scope inside `MutagenPluginReader`; this bullet held only for the restructuring itself. The seam, its contracts, and
   > what Plugin Ingestion keeps are unchanged.
 
+> Note (2026-12-04): `NestedCancellation.cs` was absorbed into `PluginReadFailureClassifier`
+> (`Core/Services/PluginReadFailureClassifier.cs`), which now sits behind `IPluginReader` alongside
+> `MutagenPluginReader` and `EntryExtraction` and owns all ADR-0016 failure classification and nested-cancellation
+> unwrapping (removing the `MutagenPluginReader` ↔ `EntryExtraction` cycle). `PluginReadException` validates its
+> `PluginReadPhase` through `PluginReadPhaseGuard` and a non-blank diagnostic message, exposing that diagnostic through
+> `Exception.Message` rather than a duplicate `DiagnosticMessage` property.
+
 ## Considered options
 
 - **Keep the master-resolution classification in Plugin Ingestion, as ADR-0006 point 1 placed it.** Rejected. It keeps

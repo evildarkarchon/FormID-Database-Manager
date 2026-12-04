@@ -231,8 +231,8 @@ public sealed class EntryExtractionTests
 
     /// <summary>
     ///     A sample of Plugin-data family causes a getter can raise, including one behind a Mutagen enrichment wrapper.
-    ///     The full family list is pinned once, against opening, in <c>MutagenPluginReaderTests</c>; this sample proves
-    ///     the per-record path reaches that same list rather than a list of its own.
+    ///     The full family list is pinned in <c>PluginReadFailureClassifierTests</c>; this sample proves the per-record
+    ///     path reaches that same classifier rather than a list of its own.
     /// </summary>
     public static TheoryData<string> ListedGetterCauses =>
     [

@@ -348,6 +348,94 @@ public sealed class PluginIngestionContractTests
         Assert.Throws<ArgumentException>(() => new ProcessingWarning(1, ["first", "second"]));
     }
 
+    /// <summary>
+    ///     Verifies <see cref="PluginReadException" /> exposes its diagnostic through <see cref="Exception.Message" />
+    ///     without a duplicate property and preserves its phase and inner exception.
+    /// </summary>
+    [Fact]
+    public void PluginReadException_ValidFacts_ExposesPhaseMessageAndInnerException()
+    {
+        var inner = new IOException("Underlying read error.");
+
+        var exception = new PluginReadException(PluginReadPhase.OpeningPlugin, "Unreadable header.", inner);
+
+        Assert.Equal(PluginReadPhase.OpeningPlugin, exception.Phase);
+        Assert.Equal("Unreadable header.", exception.Message);
+        Assert.Same(inner, exception.InnerException);
+        Assert.Null(typeof(PluginReadException).GetProperty("DiagnosticMessage"));
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginReadException" /> rejects undefined phases through
+    ///     <see cref="PluginReadPhaseGuard" />.
+    /// </summary>
+    [Fact]
+    public void PluginReadException_UndefinedPhase_ThrowsArgumentOutOfRangeViaGuard()
+    {
+        const PluginReadPhase undefinedPhase = (PluginReadPhase)999;
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new PluginReadException(undefinedPhase, "Unreadable header."));
+
+        Assert.Equal("phase", exception.ParamName);
+        Assert.Equal(undefinedPhase, exception.ActualValue);
+        Assert.StartsWith(PluginReadPhaseGuard.UnsupportedPhaseMessage, exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginReadException" /> rejects null or blank diagnostic messages.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void PluginReadException_BlankDiagnosticMessage_ThrowsArgumentException(string? diagnosticMessage)
+    {
+        var exception = Assert.ThrowsAny<ArgumentException>(() =>
+            new PluginReadException(PluginReadPhase.OpeningPlugin, diagnosticMessage!));
+
+        Assert.Equal("diagnosticMessage", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginReadDiagnostic" /> rejects undefined phases through
+    ///     <see cref="PluginReadPhaseGuard" /> with its shared message.
+    /// </summary>
+    [Fact]
+    public void PluginReadDiagnostic_UndefinedPhase_ThrowsArgumentOutOfRangeViaGuard()
+    {
+        const PluginReadPhase undefinedPhase = (PluginReadPhase)999;
+
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new PluginReadDiagnostic(undefinedPhase, "Unreadable header."));
+
+        Assert.Equal("phase", exception.ParamName);
+        Assert.Equal(undefinedPhase, exception.ActualValue);
+        Assert.StartsWith(PluginReadPhaseGuard.UnsupportedPhaseMessage, exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="UnrecognizedPluginReadFailureException" /> rejects null or blank diagnostic messages.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void UnrecognizedPluginReadFailureException_BlankDiagnosticMessage_ThrowsArgumentException(
+        string? diagnosticMessage)
+    {
+        var inner = new InvalidOperationException("Defect.");
+
+        var exception = Assert.ThrowsAny<ArgumentException>(() =>
+            new UnrecognizedPluginReadFailureException(
+                "Broken.esp",
+                PluginReadPhase.ReadingRecords,
+                diagnosticMessage!,
+                inner));
+
+        Assert.Equal("diagnosticMessage", exception.ParamName);
+    }
+
     [Fact]
     public void Report_MatchingRequest_PreservesTypedOutcomeOrderAfterSourceMutation()
     {

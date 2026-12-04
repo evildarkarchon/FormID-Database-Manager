@@ -490,11 +490,7 @@ internal sealed record PluginReadDiagnostic
     /// <exception cref="ArgumentException"><paramref name="message" /> is blank.</exception>
     public PluginReadDiagnostic(PluginReadPhase phase, string message)
     {
-        if (!Enum.IsDefined(phase))
-        {
-            throw new ArgumentOutOfRangeException(nameof(phase));
-        }
-
+        PluginReadPhaseGuard.ThrowIfUndefined(phase);
         ArgumentException.ThrowIfNullOrWhiteSpace(message);
         Phase = phase;
         Message = message;

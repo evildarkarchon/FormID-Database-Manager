@@ -10,7 +10,9 @@ namespace FormID_Database_Manager.Services;
 /// <remarks>
 ///     This fails the whole Processing Run rather than one Plugin, because it is a fact about the Data directory and
 ///     not about the Plugin: every spec-correct Plugin declares its game's main master first, so every selected Plugin
-///     would fail identically. Reporting it as a Failed Plugin would name the wrong thing (ADR-0006, issue #52).
+///     would fail identically. Reporting it as a Failed Plugin would name the wrong thing (ADR-0006, issue #52). Its
+///     <see cref="Exception.Message" /> is concise diagnostic text; <see cref="ProcessingRunPresentation" /> renders
+///     the user-facing wording from <see cref="PluginName" /> and <see cref="MasterName" /> (ADR-0007, ADR-0012).
 /// </remarks>
 internal sealed class UnresolvableMasterException : Exception
 {
@@ -23,11 +25,13 @@ internal sealed class UnresolvableMasterException : Exception
     ///     the underlying failure therefore names no individual master.
     /// </param>
     /// <param name="innerException">The underlying master-resolution failure, retained for diagnostics.</param>
-    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="pluginName" /> is blank, or <paramref name="masterName" /> is non-null and blank.
+    /// </exception>
     public UnresolvableMasterException(string pluginName, string? masterName, Exception? innerException = null)
-        // Validated inside the base initializer rather than in the body, so a blank name cannot reach message
-        // construction — a constructor body runs only after base(), which is too late to guard it.
-        : base(BuildMessage(EnsurePluginName(pluginName), masterName), innerException)
+        // Validated inside the base initializer rather than in the body, so invalid names cannot reach message
+        // construction — a constructor body runs only after base(), which is too late to guard them.
+        : base(BuildMessage(EnsurePluginName(pluginName), EnsureMasterName(masterName)), innerException)
     {
         PluginName = pluginName;
         MasterName = masterName;
@@ -55,16 +59,27 @@ internal sealed class UnresolvableMasterException : Exception
         return pluginName;
     }
 
+    /// <summary>
+    ///     Validates the optional master name and returns it, so the guard can run inside the base initializer.
+    /// </summary>
+    /// <param name="masterName">The declared master file name, or <see langword="null" /> when unnamed.</param>
+    /// <returns>The same master name or <see langword="null" />.</returns>
+    /// <exception cref="ArgumentException"><paramref name="masterName" /> is non-null and blank.</exception>
+    private static string? EnsureMasterName(string? masterName)
+    {
+        if (masterName is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(masterName);
+        }
+
+        return masterName;
+    }
+
     private static string BuildMessage(string pluginName, string? masterName)
     {
-        // The wording stays on the Data directory rather than the Plugin, because pointing the user at the Plugin
-        // would send them to fix something that is not broken.
         return masterName is null
-            ? $"Could not resolve the master files declared by {pluginName}. This game separates master files by " +
-              "type in the load order, but no master file was found in the Data directory being processed."
-            : $"Could not resolve '{masterName}', a master file declared by {pluginName}. This game separates " +
-              "master files by type in the load order, so that master must be present in the Data directory being " +
-              "processed before any selected plugin can be read.";
+            ? $"Unresolvable master files declared by {pluginName}."
+            : $"Unresolvable master '{masterName}' declared by {pluginName}.";
     }
 }
 

@@ -646,7 +646,7 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies that only the five designated Core adapter files may reference Mutagen sub-namespaces beyond
+    ///     Verifies that only the six designated Core adapter files may reference Mutagen sub-namespaces beyond
     ///     <c>Mutagen.Bethesda</c> (<c>GameRelease</c>) or <c>Loqui</c> (ADR-0015, ADR-0017).
     /// </summary>
     [Fact]
@@ -659,6 +659,7 @@ public class CoreProjectBoundaryTests
             Path.Combine("Services", "GameInstallationProbe.cs"),
             Path.Combine("Services", "GameLoadOrderEnvironment.cs"),
             Path.Combine("Services", "MutagenPluginReader.cs"),
+            Path.Combine("Services", "PluginReadFailureClassifier.cs"),
             Path.Combine("Services", "SupportedGameReleases.cs")
         ];
 
@@ -690,7 +691,7 @@ public class CoreProjectBoundaryTests
         var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
 
         Assert.DoesNotMatch(@"\bEntryExtraction\b", source);
-        Assert.DoesNotMatch(@"\bNestedCancellation\b", source);
+        Assert.DoesNotMatch(@"\bPluginReadFailureClassifier\b", source);
     }
 
     /// <summary>

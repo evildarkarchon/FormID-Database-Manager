@@ -47,15 +47,12 @@ internal sealed class EntryExtraction
         {
             formId = record.FormKey.ID.ToString("X6");
         }
-        catch (OperationCanceledException)
-        {
-            // Cancellation remains run control flow even when a lazy Mutagen record getter observes it first.
-            throw;
-        }
         catch (Exception ex)
         {
-            // Without a FormID there is no row to store, so the record is dropped, but never without being counted.
-            reportRecordIssue(ClassifyRecordIssue(ex, pluginName));
+            // Cancellation (direct or nested), Unresolvable Master, and unrecognized failures are thrown by the
+            // classifier. Without a FormID there is no row to store, so a Plugin-data cause drops the record while
+            // counting it as a Record Issue.
+            reportRecordIssue(PluginReadFailureClassifier.ClassifyRecordIssue(ex, pluginName));
             return null;
         }
 
@@ -64,46 +61,18 @@ internal sealed class EntryExtraction
         {
             entry = !string.IsNullOrEmpty(record.EditorID) ? record.EditorID : GetRecordName(record, formId);
         }
-        catch (OperationCanceledException)
-        {
-            // Entry fallback must not turn cancellation into a recoverable Processing Warning.
-            throw;
-        }
         catch (Exception ex)
         {
-            // The FormID is already in hand, so a failed Entry costs only the label. This includes an IOException from
-            // a lazy .STRINGS load behind Name: Mutagen caches that failure, so it repeats for every record using the
-            // strings file, and each of those records keeps its FormID with a Synthesized Entry (ADR-0016 rule 4).
-            reportRecordIssue(ClassifyRecordIssue(ex, pluginName));
+            // Cancellation (direct or nested), Unresolvable Master, and unrecognized failures are thrown by the
+            // classifier. The FormID is already in hand, so a failed Entry costs only the label. This includes an
+            // IOException from a lazy .STRINGS load behind Name: Mutagen caches that failure, so it repeats for every
+            // record using the strings file, and each of those records keeps its FormID with a Synthesized Entry
+            // (ADR-0016 rule 4).
+            reportRecordIssue(PluginReadFailureClassifier.ClassifyRecordIssue(ex, pluginName));
             entry = SynthesizeEntry(record, formId);
         }
 
         return new FormIdRecord(formId, entry);
-    }
-
-    /// <summary>
-    ///     Classifies one getter failure with the shared Plugin-read classification and returns the Record Issue's
-    ///     diagnostic.
-    /// </summary>
-    /// <param name="failure">The exception a FormID or Entry getter raised.</param>
-    /// <param name="pluginName">The selected Plugin being read.</param>
-    /// <returns>The classified Plugin-data cause's message (ADR-0016 rule 6).</returns>
-    /// <remarks>
-    ///     The classification rethrows nested cancellation before anything else, and throws for every cause that is
-    ///     not about the Plugin's data, so only a listed cause comes back here to be reported. Getters throw raw
-    ///     exceptions, but the classification looks through Mutagen's enrichment wrappers anyway, so a wrapped cause is
-    ///     classified the same way it would be in any other phase.
-    /// </remarks>
-    /// <exception cref="OperationCanceledException"><paramref name="failure" />'s chain contains cancellation.</exception>
-    /// <exception cref="UnresolvableMasterException">
-    ///     <paramref name="failure" />'s chain contains a master-resolution failure.
-    /// </exception>
-    /// <exception cref="UnrecognizedPluginReadFailureException">The cause is not on the Plugin-data family list.</exception>
-    private static string ClassifyRecordIssue(Exception failure, string pluginName)
-    {
-        return MutagenPluginReader
-            .ClassifyPluginReadFailure(failure, pluginName, PluginReadPhase.ReadingRecords)
-            .Message;
     }
 
     /// <summary>
@@ -188,16 +157,12 @@ internal sealed class EntryExtraction
                 return registeredName;
             }
         }
-        catch (OperationCanceledException)
-        {
-            // Same contract as the rest of the module: cancellation stays run control flow, never a fallback label.
-            throw;
-        }
         catch (Exception ex)
         {
-            // A record that cannot describe its own registration must still produce an Entry, so this is not a
-            // Processing Warning — it degrades to the runtime type name below.
-            NestedCancellation.RethrowIfPresent(ex);
+            // Cancellation (direct or nested) stays run control flow, never a fallback label. Any other failure
+            // degrades to the runtime type name below so a record that cannot describe its own registration still
+            // produces an Entry without a Processing Warning.
+            PluginReadFailureClassifier.RethrowIfCancellationPresent(ex);
         }
 
         return record.GetType().Name;

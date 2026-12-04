@@ -88,6 +88,15 @@ failure with a listed cause in its chain became a Failed Plugin, and a wrapped o
 master. Now an unresolvable master always fails the Processing Run, whatever it wraps or is wrapped by, which is what
 this ADR's decision always required. The Failed Plugin list still does not contain either type.
 
+### Presentation renders the wording; classifier owns the master check (2026-12-04)
+
+`ProcessingRunPresentation.RenderFailure` now renders the user-facing wording directly from
+`UnresolvableMasterException`'s `PluginName` and `MasterName` facts, keeping what the user reads unchanged while
+reducing `UnresolvableMasterException.Message` to concise diagnostic text. On the Mutagen side of `IPluginReader`, the
+inner-exception chain check for `MissingModException` and `MissingModMappingException` now lives in
+`PluginReadFailureClassifier` alongside the rest of the ADR-0016 classification rules rather than in
+`MutagenPluginReader`.
+
 ## Why not the alternatives
 
 - **Add the two failures to the adapter's classification list, making them one Failed Plugin.** Cheapest, and wrong on

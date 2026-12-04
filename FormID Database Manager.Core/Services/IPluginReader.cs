@@ -20,7 +20,8 @@ internal interface IPluginReader
     /// </exception>
     /// <exception cref="PluginReadException">
     ///     The selected Plugin contains malformed or unreadable data; the phase is
-    ///     <see cref="PluginReadPhase.OpeningPlugin" />.
+    ///     <see cref="PluginReadPhase.OpeningPlugin" /> and <see cref="Exception.Message" /> carries the non-blank
+    ///     classified diagnostic.
     /// </exception>
     /// <exception cref="UnresolvableMasterException">
     ///     The prepared read capability cannot resolve a master the selected Plugin declares (ADR-0006).
@@ -43,11 +44,12 @@ internal interface IOpenedPlugin : IDisposable
     ///     Lazily reads the Plugin's records as FormID records. Nothing is read until the sequence is consumed.
     /// </summary>
     /// <param name="reportRecordIssue">
-    ///     Receives every Record Issue, in observation order, as the message of the Plugin-data cause it was classified
-    ///     by. None is filtered out, so each one is counted in the Plugin's Processing Warning. A record whose FormID
-    ///     failed is not yielded; a record whose Entry failed is yielded with a Synthesized Entry. A per-record failure
-    ///     is never a Failed Plugin: one whose cause is not about the Plugin's data is not reported here, and instead
-    ///     fails the Processing Run as an <see cref="UnrecognizedPluginReadFailureException" /> naming the Plugin, in
+    ///     Receives every Record Issue, in observation order, as the non-blank diagnostic of the Plugin-data cause it
+    ///     was classified by (falling back to the cause's type name if its message is blank). None is filtered out, so
+    ///     each one is counted in the Plugin's Processing Warning. A record whose FormID failed is not yielded; a record
+    ///     whose Entry failed is yielded with a Synthesized Entry. A per-record failure is never a Failed Plugin: one
+    ///     whose cause is not about the Plugin's data is not reported here, and instead fails the Processing Run as an
+    ///     <see cref="UnrecognizedPluginReadFailureException" /> naming the Plugin, in
     ///     <see cref="PluginReadPhase.ReadingRecords" /> (ADR-0016).
     /// </param>
     /// <param name="cancellationToken">Checked once per record while reading.</param>
@@ -55,7 +57,8 @@ internal interface IOpenedPlugin : IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="reportRecordIssue" /> is null.</exception>
     /// <exception cref="PluginReadException">
     ///     Raised while enumerating: the Plugin's records contain malformed or unreadable data; the phase is
-    ///     <see cref="PluginReadPhase.ReadingRecords" />.
+    ///     <see cref="PluginReadPhase.ReadingRecords" /> and <see cref="Exception.Message" /> carries the non-blank
+    ///     classified diagnostic.
     /// </exception>
     /// <exception cref="UnresolvableMasterException">
     ///     Raised while enumerating: reading the records needed a master the prepared read capability cannot resolve

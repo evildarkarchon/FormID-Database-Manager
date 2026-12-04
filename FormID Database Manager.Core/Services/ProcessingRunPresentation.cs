@@ -160,23 +160,24 @@ internal static class ProcessingRunPresentation
     ///     Renders any failure that ended a Processing Run into the one error message its caller should show.
     /// </summary>
     /// <param name="failure">
-    ///     The failure that ended a run, whose message is the only detail available about it. Admission has no failure
-    ///     to render: a press it does not admit is a refusal (ADR-0010, ADR-0011).
+    ///     The failure that ended a run. Typed run failures supply structured facts this renderer words itself; for
+    ///     anything else, the exception's message is the only detail available. Admission has no failure to render: a
+    ///     press it does not admit is a refusal (ADR-0010, ADR-0011).
     /// </param>
     /// <returns>
-    ///     One message in the error list, chosen here so the caller forwards it without naming one (ADR-0014). Its text
-    ///     is an <see cref="UnresolvableMasterException" />'s own message, unwrapped; for an
-    ///     <see cref="UnrecognizedPluginReadFailureException" />, a sentence naming the Plugin and the phase, with the
-    ///     classified cause's message last; for anything else, the failure's message behind the legacy
-    ///     "Error processing FormIDs" prefix.
+    ///     One message in the error list, chosen here so the caller forwards it without naming one (ADR-0014). For an
+    ///     <see cref="UnresolvableMasterException" />, a sentence rendered from its Plugin and optional master without
+    ///     the generic prefix; for an <see cref="UnrecognizedPluginReadFailureException" />, a sentence naming the
+    ///     Plugin and the phase, with the classified cause's message last; for anything else, the failure's message
+    ///     behind the legacy "Error processing FormIDs" prefix.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="failure" /> is <see langword="null" />.</exception>
     /// <remarks>
     ///     A failure stays an exception rather than becoming an outcome (ADR-0007), but its wording still lives here
-    ///     with every other sentence about a run (ADR-0010). This is the one place that decides which failure is shown
-    ///     unwrapped, so every caller routes every failure through it rather than catching the special case itself: an
-    ///     Unresolvable Master's own message already names the missing master and what to do, and the generic prefix
-    ///     would only bury it (ADR-0006).
+    ///     with every other sentence about a run (ADR-0010). This is the one place that decides which failure omits the
+    ///     generic prefix, so every caller routes every failure through it rather than catching the special case
+    ///     itself: an Unresolvable Master sentence already names the missing master and what to do, and the generic
+    ///     prefix would only bury it (ADR-0006).
     /// </remarks>
     internal static RenderedMessage RenderFailure(Exception failure)
     {
@@ -184,12 +185,32 @@ internal static class ProcessingRunPresentation
 
         var text = failure switch
         {
-            UnresolvableMasterException unresolvableMaster => unresolvableMaster.Message,
+            UnresolvableMasterException unresolvableMaster => RenderUnresolvableMasterFailure(unresolvableMaster),
             UnrecognizedPluginReadFailureException unrecognized => RenderUnrecognizedPluginReadFailure(unrecognized),
             _ => $"Error processing FormIDs: {failure.Message}"
         };
 
         return new RenderedMessage(MessageList.Error, text);
+    }
+
+    /// <summary>
+    ///     Renders an Unresolvable Master run failure from the Plugin and optional master it carries (ADR-0006).
+    /// </summary>
+    /// <param name="failure">
+    ///     The typed run failure carrying the selected Plugin and, when the underlying failure named one, the
+    ///     unresolvable master file name.
+    /// </param>
+    /// <returns>The sentence the user reads.</returns>
+    private static string RenderUnresolvableMasterFailure(UnresolvableMasterException failure)
+    {
+        // The wording stays on the Data directory rather than the Plugin, because pointing the user at the Plugin
+        // would send them to fix something that is not broken.
+        return failure.MasterName is null
+            ? $"Could not resolve the master files declared by {failure.PluginName}. This game separates master " +
+              "files by type in the load order, but no master file was found in the Data directory being processed."
+            : $"Could not resolve '{failure.MasterName}', a master file declared by {failure.PluginName}. This game " +
+              "separates master files by type in the load order, so that master must be present in the Data " +
+              "directory being processed before any selected plugin can be read.";
     }
 
     /// <summary>
