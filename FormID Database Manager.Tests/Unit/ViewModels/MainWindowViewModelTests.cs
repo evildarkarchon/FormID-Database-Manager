@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -845,6 +844,237 @@ public class MainWindowViewModelTests
         Assert.Equal(60, viewModel.ProgressValue);
     }
 
+    /// <summary>
+    ///     Verifies that an off-thread run activity update queued before an inline UI-thread cancellation write cannot
+    ///     overwrite <c>"Cancelling..."</c> when the dispatcher later drains (#60).
+    /// </summary>
+    [Fact]
+    public void ApplyRunActivityProjection_InlineCancelAfterQueuedOffThreadUpdate_DoesNotOverwriteCancelling()
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Ingesting 40%", 40));
+
+        Assert.Equal(1, dispatcher.PendingCount);
+        Assert.Equal(string.Empty, viewModel.ProgressStatus);
+
+        dispatcher.HasAccess = true;
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Cancelling...", 40));
+
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Cancelling...", viewModel.ProgressStatus);
+        Assert.Equal(40, viewModel.ProgressValue);
+        Assert.Equal("Cancel Processing", viewModel.ProcessButtonText);
+
+        var notifiedProperties = new List<string>();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
+
+        dispatcher.Drain();
+
+        Assert.Empty(notifiedProperties);
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Cancelling...", viewModel.ProgressStatus);
+        Assert.Equal(40, viewModel.ProgressValue);
+        Assert.Equal("Cancel Processing", viewModel.ProcessButtonText);
+    }
+
+    /// <summary>
+    ///     Verifies that an off-thread run activity update queued before an inline UI-thread
+    ///     <see cref="ActivityProjection.None" /> hand-back cannot resurrect the finished run when the dispatcher drains
+    ///     (#60).
+    /// </summary>
+    [Fact]
+    public void ApplyRunActivityProjection_InlineClearAfterQueuedOffThreadUpdate_DoesNotResurrectRun()
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Initializing...", 0));
+        Assert.Equal("Cancel Processing", viewModel.ProcessButtonText);
+
+        dispatcher.HasAccess = false;
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Ingesting 40%", 40));
+        Assert.Equal(1, dispatcher.PendingCount);
+
+        dispatcher.HasAccess = true;
+        viewModel.ApplyRunActivityProjection(ActivityProjection.None);
+
+        Assert.False(viewModel.IsProgressVisible);
+        Assert.Equal(string.Empty, viewModel.ProgressStatus);
+        Assert.Equal(0, viewModel.ProgressValue);
+        Assert.Equal("Process FormIDs", viewModel.ProcessButtonText);
+
+        var notifiedProperties = new List<string>();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
+
+        dispatcher.Drain();
+
+        Assert.Empty(notifiedProperties);
+        Assert.False(viewModel.IsProgressVisible);
+        Assert.Equal(string.Empty, viewModel.ProgressStatus);
+        Assert.Equal(0, viewModel.ProgressValue);
+        Assert.Equal("Process FormIDs", viewModel.ProcessButtonText);
+    }
+
+    /// <summary>
+    ///     Verifies that rapid off-thread activity updates collapse into a single posted dispatcher action that applies
+    ///     only the latest snapshot, and that a subsequent off-thread update after draining schedules a fresh post.
+    /// </summary>
+    /// <param name="projectRunActivity">Whether the run activity seam is exercised rather than the scan seam.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ActivityProjection_OffThreadBurstBeforeDrain_CoalescesToSinglePostAndAppliesLatest(
+        bool projectRunActivity)
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+
+        void Project(ActivityProjection projection)
+        {
+            if (projectRunActivity)
+            {
+                viewModel.ApplyRunActivityProjection(projection);
+            }
+            else
+            {
+                viewModel.ApplyScanActivityProjection(projection);
+            }
+        }
+
+        var observedSnapshots = new List<(string Status, double Value)>();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainWindowViewModel.ProgressStatus))
+            {
+                observedSnapshots.Add((viewModel.ProgressStatus, viewModel.ProgressValue));
+            }
+        };
+
+        Project(new ActivityProjection(true, "Step 10%", 10));
+        Project(new ActivityProjection(true, "Step 20%", 20));
+        Project(new ActivityProjection(true, "Step 30%", 30));
+
+        Assert.Equal(1, dispatcher.PostCount);
+        Assert.Equal(1, dispatcher.PendingCount);
+        Assert.Empty(observedSnapshots);
+
+        dispatcher.Drain();
+
+        Assert.Equal([("Step 30%", 30)], observedSnapshots);
+        Assert.Equal("Step 30%", viewModel.ProgressStatus);
+        Assert.Equal(30, viewModel.ProgressValue);
+        Assert.True(viewModel.IsProgressVisible);
+
+        Project(new ActivityProjection(true, "Step 40%", 40));
+
+        Assert.Equal(2, dispatcher.PostCount);
+        Assert.Equal(1, dispatcher.PendingCount);
+
+        dispatcher.Drain();
+
+        Assert.Equal([("Step 30%", 30), ("Step 40%", 40)], observedSnapshots);
+        Assert.Equal("Step 40%", viewModel.ProgressStatus);
+        Assert.Equal(40, viewModel.ProgressValue);
+    }
+
+    /// <summary>
+    ///     Verifies that a stale off-thread scan activity update queued before an inline UI-thread scan projection is
+    ///     dropped when the dispatcher drains (#60).
+    /// </summary>
+    /// <param name="clearInline">
+    ///     Whether the inline UI-thread write clears scan activity rather than projecting a newer active scan snapshot.
+    /// </param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ApplyScanActivityProjection_InlineUpdateAfterQueuedOffThreadUpdate_DropsStaleQueuedUpdate(
+        bool clearInline)
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+
+        viewModel.ApplyScanActivityProjection(new ActivityProjection(true, "Scanning plugins... (2/10)", 20));
+        Assert.Equal(1, dispatcher.PendingCount);
+
+        var inlineProjection = clearInline
+            ? ActivityProjection.None
+            : new ActivityProjection(true, "Scanning plugins... (8/10)", 80);
+        dispatcher.HasAccess = true;
+        viewModel.ApplyScanActivityProjection(inlineProjection);
+
+        var notifiedProperties = new List<string>();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
+
+        dispatcher.Drain();
+
+        Assert.Empty(notifiedProperties);
+        Assert.Equal(inlineProjection.IsActive, viewModel.IsProgressVisible);
+        Assert.Equal(inlineProjection.Status, viewModel.ProgressStatus);
+        Assert.Equal(inlineProjection.Value, viewModel.ProgressValue);
+    }
+
+    /// <summary>
+    ///     Verifies that a re-entrant UI-thread <see cref="MainWindowViewModel.ApplyRunActivityProjection" /> invoked
+    ///     from a <see cref="System.ComponentModel.INotifyPropertyChanged.PropertyChanged" /> handler during an inline
+    ///     update remains authoritative even after an earlier queued off-thread post drains.
+    /// </summary>
+    [Fact]
+    public void ApplyRunActivityProjection_ReentrantUiThreadUpdateDuringInlineApply_KeepsReentrantUpdateAuthoritativeAfterDrain()
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Ingesting 40%", 40));
+        Assert.Equal(1, dispatcher.PendingCount);
+
+        var reentered = false;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (!reentered &&
+                args.PropertyName == nameof(MainWindowViewModel.ProgressStatus) &&
+                viewModel.ProgressStatus == "Initializing...")
+            {
+                reentered = true;
+                viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Cancelling...", 40));
+            }
+        };
+
+        dispatcher.HasAccess = true;
+        viewModel.ApplyRunActivityProjection(new ActivityProjection(true, "Initializing...", 0));
+
+        Assert.True(reentered);
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Cancelling...", viewModel.ProgressStatus);
+        Assert.Equal(40, viewModel.ProgressValue);
+        Assert.Equal("Cancel Processing", viewModel.ProcessButtonText);
+
+        dispatcher.Drain();
+
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Cancelling...", viewModel.ProgressStatus);
+        Assert.Equal(40, viewModel.ProgressValue);
+        Assert.Equal("Cancel Processing", viewModel.ProcessButtonText);
+    }
+
     #endregion
 
     #region Collection Management Tests
@@ -1346,46 +1576,6 @@ public class MainWindowViewModelTests
             string.IsNullOrEmpty(_viewModel.GameDirectory) ? null : _viewModel.GameDirectory,
             availableDirectories,
             _viewModel.AdvancedMode ? AdvancedMode.On : AdvancedMode.Off);
-    }
-
-    private sealed class RecordingThreadDispatcher(bool hasAccess) : IThreadDispatcher
-    {
-        private readonly ConcurrentQueue<Action> _postedActions = new();
-        private int _postCount;
-
-        public bool HasAccess { get; set; } = hasAccess;
-
-        public int PostCount => Volatile.Read(ref _postCount);
-
-        public void Post(Action action)
-        {
-            Interlocked.Increment(ref _postCount);
-            _postedActions.Enqueue(action);
-        }
-
-        public bool CheckAccess()
-        {
-            return HasAccess;
-        }
-
-        public void DrainPostedActions(bool hasAccessDuringDrain)
-        {
-            var actionsToDrain = _postedActions.Count;
-            var previousHasAccess = HasAccess;
-            HasAccess = hasAccessDuringDrain;
-
-            try
-            {
-                for (var i = 0; i < actionsToDrain && _postedActions.TryDequeue(out var action); i++)
-                {
-                    action();
-                }
-            }
-            finally
-            {
-                HasAccess = previousHasAccess;
-            }
-        }
     }
 
     /// <summary>

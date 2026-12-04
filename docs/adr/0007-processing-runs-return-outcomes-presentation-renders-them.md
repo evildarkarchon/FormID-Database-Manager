@@ -154,6 +154,14 @@ Run's plan is terminal for the same reason and goes to the information messages.
 > Note (2026-11-05, ADR-0014): `RenderedRunReport` now carries one ordered sequence of list-tagged messages instead of
 > three lists. Presentation, not the writer, chooses each message's list. It still carries no activity.
 
+> Note (2026-12-03): `ProcessingRunPresentation` remains a pure, stateless renderer, and retires four thin types:
+> `ProcessingRunStarting`, `ProcessingRunCancellationRequested`, `RenderedRunReport`, and `RenderedRunProgress`. It
+> renders starting, cancellation-requested, and progress directly to `ActivityProjection` — taking the current
+> percentage to carry forward when a report carries none — and renders a `ProcessingRunOutcome` directly to
+> `ImmutableArray<RenderedMessage>`. `ActivityProjection` moved from `FormID_Database_Manager.ViewModels` to
+> `FormID_Database_Manager.Services`, so `ProcessingRunPresentation` and `ProcessingRunControl` no longer reference
+> `ViewModels`.
+
 ## Consequences
 
 - A caller can ask what a run did without parsing prose. `UserWorkflow` lost `ApplyProcessingRunEvent`, its

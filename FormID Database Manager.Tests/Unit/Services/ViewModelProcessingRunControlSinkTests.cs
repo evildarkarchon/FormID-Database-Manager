@@ -118,7 +118,7 @@ public sealed class ViewModelProcessingRunControlSinkTests
         StartupNotification notification)
     {
         _viewModel.DatabasePath = string.Empty;
-        var starting = StartingActivity();
+        var starting = ProcessingRunPresentation.RenderStarting();
         var edited = false;
 
         void EditDatabasePath()
@@ -168,7 +168,7 @@ public sealed class ViewModelProcessingRunControlSinkTests
     [Fact]
     public void ReportRunActivity_StartingThenNone_ShowsTheRunThenHandsTheChannelBack()
     {
-        var starting = StartingActivity();
+        var starting = ProcessingRunPresentation.RenderStarting();
 
         _sut.ReportRunActivity(starting);
 
@@ -225,15 +225,5 @@ public sealed class ViewModelProcessingRunControlSinkTests
         Assert.Empty(_viewModel.ErrorMessages);
         Assert.Empty(_viewModel.WarningMessages);
         Assert.Empty(_viewModel.InformationMessages);
-    }
-
-    /// <summary>
-    ///     The active starting activity Processing Run Control reports for an admitted press, built from Processing Run
-    ///     Presentation's starting status so no wording is restated here.
-    /// </summary>
-    private static ActivityProjection StartingActivity()
-    {
-        var starting = ProcessingRunPresentation.Render(new ProcessingRunStarting());
-        return new ActivityProjection(true, starting.Status, starting.Value ?? 0);
     }
 }

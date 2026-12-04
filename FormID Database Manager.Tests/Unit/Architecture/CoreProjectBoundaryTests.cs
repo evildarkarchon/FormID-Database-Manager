@@ -516,9 +516,9 @@ public class CoreProjectBoundaryTests
     ///     </para>
     ///     <para>
     ///         The text search is on whole type names. The captured inputs legitimately carry a
-    ///         <c>PluginListConfirmation</c>, which is a value answered from one Plugin List snapshot, and run activity
-    ///         is an <see cref="ActivityProjection" /> from the ViewModels namespace, so neither "PluginList" as a prefix
-    ///         nor the namespace can be forbidden.
+    ///         <c>PluginListConfirmation</c>, which is a value answered from one Plugin List snapshot, so "PluginList"
+    ///         as a prefix cannot be forbidden; <see cref="ActivityProjection" /> lives in
+    ///         <c>FormID_Database_Manager.Services</c>, so the <c>ViewModels</c> namespace is forbidden too.
     ///     </para>
     /// </remarks>
     [Fact]
@@ -541,15 +541,61 @@ public class CoreProjectBoundaryTests
             .ToArray();
         var controlSource = File.ReadAllText(
             Path.Combine(GetCoreProjectDirectory(), "Services", "ProcessingRunControl.cs"));
+        var viewModelNamespace = typeof(MainWindowViewModel).Namespace!;
 
         // Guards the guard: if reflection stopped finding fields, the field assertion would pass vacuously.
         Assert.Contains(typeof(IProcessingRunExecutor), fieldTypes);
         Assert.Empty(fieldTypes.Intersect(forbiddenTypes));
         var namedTypes = forbiddenTypes
             .Select(static type => type.Name)
+            .Append(viewModelNamespace.Split('.')[^1])
             .Where(name => Regex.IsMatch(controlSource, $@"\b{Regex.Escape(name)}\b"))
             .ToArray();
         Assert.Empty(namedTypes);
+        Assert.DoesNotContain(viewModelNamespace, controlSource, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Verifies that neither Processing Run Control nor Processing Run Presentation references the
+    ///     <c>FormID_Database_Manager.ViewModels</c> namespace or <see cref="MainWindowViewModel" /> now that
+    ///     <see cref="ActivityProjection" /> lives in <c>FormID_Database_Manager.Services</c> (ADR-0007, ADR-0012).
+    /// </summary>
+    /// <param name="sourceFileName">The Core service source that must remain free of ViewModels references.</param>
+    [Theory]
+    [InlineData("ProcessingRunControl.cs")]
+    [InlineData("ProcessingRunPresentation.cs")]
+    public void ProcessingRunControlAndPresentation_ViewModelsNamespace_IsNotReferenced(string sourceFileName)
+    {
+        var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
+        var viewModelNamespace = typeof(MainWindowViewModel).Namespace!;
+        var forbiddenNames = new[] { nameof(MainWindowViewModel), viewModelNamespace.Split('.')[^1] };
+
+        Assert.Equal("ViewModels", forbiddenNames[1]);
+        Assert.Equal(typeof(ProcessingRunPresentation).Namespace, typeof(ActivityProjection).Namespace);
+        Assert.DoesNotContain(viewModelNamespace, source, StringComparison.Ordinal);
+        var referencedNames = forbiddenNames
+            .Where(name => Regex.IsMatch(source, $@"\b{Regex.Escape(name)}\b"))
+            .ToArray();
+
+        Assert.Empty(referencedNames);
+    }
+
+    /// <summary>
+    ///     Verifies that the intermediate presentation transport types retired when <c>ProcessingRunPresentation</c>
+    ///     began rendering directly to <see cref="ActivityProjection" /> and <c>ImmutableArray&lt;RenderedMessage&gt;</c>
+    ///     no longer exist in Core (ADR-0007, 2026-12-03).
+    /// </summary>
+    /// <param name="retiredTypeName">The retired presentation type name that must not reappear in Core.</param>
+    [Theory]
+    [InlineData("RenderedRunProgress")]
+    [InlineData("ProcessingRunStarting")]
+    [InlineData("ProcessingRunCancellationRequested")]
+    [InlineData("RenderedRunReport")]
+    public void CoreAssembly_ProcessingRunPresentation_ContainsNoRetiredTransportType(string retiredTypeName)
+    {
+        Assert.DoesNotContain(
+            typeof(ProcessingRunPresentation).Assembly.GetTypes(),
+            type => type.Name == retiredTypeName);
     }
 
     /// <summary>

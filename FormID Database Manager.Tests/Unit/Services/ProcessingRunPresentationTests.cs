@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using FormID_Database_Manager.Services;
@@ -33,14 +34,15 @@ public sealed class ProcessingRunPresentationTests
     private const string GameDirectory = @"C:\Games\Skyrim";
 
     /// <summary>
-    ///     Verifies the status a run shows while load order is being prepared, before any Plugin has been read.
+    ///     Verifies the status a run shows while load order is being prepared, before any Plugin has been read, and
+    ///     that it resets the bar to zero rather than carrying the prior percentage forward.
     /// </summary>
     [Fact]
     public void Render_PreparingLoadOrder_ReportsThePreparationStatusAtZeroPercent()
     {
-        var rendered = ProcessingRunPresentation.Render(new PreparingLoadOrder(4));
+        var rendered = ProcessingRunPresentation.Render(new PreparingLoadOrder(4), 42);
 
-        Assert.Equal(new RenderedRunProgress("Initializing plugin ingestion...", 0), rendered);
+        Assert.Equal(new ActivityProjection(true, "Initializing plugin ingestion...", 0), rendered);
     }
 
     /// <summary>
@@ -49,9 +51,9 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_IngestingPlugin_NamesThePluginAndItsPositionWithinTheSelection()
     {
-        var rendered = ProcessingRunPresentation.Render(new IngestingPlugin("Second.esp", 2, 4));
+        var rendered = ProcessingRunPresentation.Render(new IngestingPlugin("Second.esp", 2, 4), 0);
 
-        Assert.Equal(new RenderedRunProgress("Ingesting plugin 2 of 4: Second.esp", 50), rendered);
+        Assert.Equal(new ActivityProjection(true, "Ingesting plugin 2 of 4: Second.esp", 50), rendered);
     }
 
     /// <summary>
@@ -60,8 +62,9 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_FormIdTextImportInFlight_ComputesThePercentageFromTheByteCounts()
     {
-        var rendered = ProcessingRunPresentation.Render(new ImportingFormIdText(1_000, 16, 64));
+        var rendered = ProcessingRunPresentation.Render(new ImportingFormIdText(1_000, 16, 64), 0);
 
+        Assert.True(rendered.IsActive);
         Assert.Equal(25, rendered.Value);
     }
 
@@ -72,9 +75,9 @@ public sealed class ProcessingRunPresentationTests
     public void Render_FormIdTextImportWithNoTotalBytes_ReportsZeroPercentInsteadOfNaN()
     {
         var rendered = UnderInvariantCulture(() =>
-            ProcessingRunPresentation.Render(new ImportingFormIdText(500, 0, 0)));
+            ProcessingRunPresentation.Render(new ImportingFormIdText(500, 0, 0), 42));
 
-        Assert.Equal(new RenderedRunProgress("Processing: 0.0% (500 records)", 0), rendered);
+        Assert.Equal(new ActivityProjection(true, "Processing: 0.0% (500 records)", 0), rendered);
         Assert.DoesNotContain("NaN", rendered.Status, StringComparison.Ordinal);
     }
 
@@ -84,24 +87,24 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_OpeningFormIdText_ReportsTheStartingStatusAtZeroPercent()
     {
-        var rendered = ProcessingRunPresentation.Render(new OpeningFormIdText());
+        var rendered = ProcessingRunPresentation.Render(new OpeningFormIdText(), 42);
 
-        Assert.Equal(new RenderedRunProgress("Starting processing...", 0), rendered);
+        Assert.Equal(new ActivityProjection(true, "Starting processing...", 0), rendered);
     }
 
     /// <summary>
-    ///     Verifies that naming a Plugin leaves the percentage already on screen alone.
+    ///     Verifies that naming a Plugin carries the percentage already on screen forward unchanged.
     /// </summary>
     /// <remarks>
-    ///     Reaching a Plugin says nothing new about how far through the file the import is, and the User Workflow reads
-    ///     a null value as "keep the value you have".
+    ///     Reaching a Plugin says nothing new about how far through the file the import is, so the renderer keeps the
+    ///     current percentage passed in.
     /// </remarks>
     [Fact]
-    public void Render_ImportingFormIdTextPlugin_NamesThePluginWithNoPercentage()
+    public void Render_ImportingFormIdTextPlugin_NamesThePluginAndCarriesCurrentPercentageForward()
     {
-        var rendered = ProcessingRunPresentation.Render(new ImportingFormIdTextPlugin("PluginA.esp"));
+        var rendered = ProcessingRunPresentation.Render(new ImportingFormIdTextPlugin("PluginA.esp"), 42.5);
 
-        Assert.Equal(new RenderedRunProgress("Processing plugin: PluginA.esp", null), rendered);
+        Assert.Equal(new ActivityProjection(true, "Processing plugin: PluginA.esp", 42.5), rendered);
     }
 
     /// <summary>
@@ -111,10 +114,11 @@ public sealed class ProcessingRunPresentationTests
     public void Render_ImportedFormIdText_ReportsThePluginAndRecordCountsAtFullProgress()
     {
         var rendered = UnderInvariantCulture(() => ProcessingRunPresentation.Render(
-            new ImportedFormIdText(new FormIdTextFileImportResult(2, 2_048))));
+            new ImportedFormIdText(new FormIdTextFileImportResult(2, 2_048)),
+            0));
 
         Assert.Equal(
-            new RenderedRunProgress("Completed processing 2 plugins (2,048 total records)", 100),
+            new ActivityProjection(true, "Completed processing 2 plugins (2,048 total records)", 100),
             rendered);
     }
 
@@ -127,16 +131,16 @@ public sealed class ProcessingRunPresentationTests
     ///     pinned byte-for-byte before it moved here.
     /// </remarks>
     [Fact]
-    public void Render_ProcessingRunStarting_ReportsTheInitializingStatusAtZeroPercent()
+    public void RenderStarting_Always_ReportsTheInitializingStatusAtZeroPercent()
     {
-        var rendered = ProcessingRunPresentation.Render(new ProcessingRunStarting());
+        var rendered = ProcessingRunPresentation.RenderStarting();
 
-        Assert.Equal(new RenderedRunProgress("Initializing...", 0), rendered);
+        Assert.Equal(new ActivityProjection(true, "Initializing...", 0), rendered);
     }
 
     /// <summary>
-    ///     Pins the status a press shows when it asks the active run to cancel, and that it implies no new percentage,
-    ///     so the bar stays where the run left it.
+    ///     Pins the status a press shows when it asks the active run to cancel, and that it carries the currently shown
+    ///     percentage forward so the bar stays where the run left it.
     /// </summary>
     /// <remarks>
     ///     Issue #103, under parent #102. Like the starting status this is a characterization of a sentence the User
@@ -144,11 +148,11 @@ public sealed class ProcessingRunPresentationTests
     ///     progress, not the cancellation acknowledgement a cancelled outcome renders (#60).
     /// </remarks>
     [Fact]
-    public void Render_ProcessingRunCancellationRequested_ReportsTheCancellingStatusWithoutAPercentage()
+    public void RenderCancellationRequested_GivenCurrentPercentage_ReportsTheCancellingStatusWithCarriedForwardPercentage()
     {
-        var rendered = ProcessingRunPresentation.Render(new ProcessingRunCancellationRequested());
+        var rendered = ProcessingRunPresentation.RenderCancellationRequested(37.5);
 
-        Assert.Equal(new RenderedRunProgress("Cancelling...", null), rendered);
+        Assert.Equal(new ActivityProjection(true, "Cancelling...", 37.5), rendered);
     }
 
     /// <summary>
@@ -167,7 +171,8 @@ public sealed class ProcessingRunPresentationTests
         double expectedValue)
     {
         var rendered = ProcessingRunPresentation.Render(
-            new IngestingPlugin("Plugin.esp", position, totalPluginCount));
+            new IngestingPlugin("Plugin.esp", position, totalPluginCount),
+            0);
 
         Assert.Equal(expectedValue, rendered.Value);
     }
@@ -183,7 +188,7 @@ public sealed class ProcessingRunPresentationTests
     public void Render_FormIdTextImportInFlight_GroupsTheRecordCount()
     {
         var rendered = UnderInvariantCulture(() =>
-            ProcessingRunPresentation.Render(new ImportingFormIdText(2_000, 32, 64)));
+            ProcessingRunPresentation.Render(new ImportingFormIdText(2_000, 32, 64), 0));
 
         Assert.Equal("Processing: 50.0% (2,000 records)", rendered.Status);
     }
@@ -196,7 +201,7 @@ public sealed class ProcessingRunPresentationTests
     public void Render_FormIdTextImportAtAnUnroundPercentage_RoundsTheStatusButNotTheValue()
     {
         var rendered = UnderInvariantCulture(() =>
-            ProcessingRunPresentation.Render(new ImportingFormIdText(2_000, 64_512, 65_536)));
+            ProcessingRunPresentation.Render(new ImportingFormIdText(2_000, 64_512, 65_536), 0));
 
         Assert.Equal("Processing: 98.4% (2,000 records)", rendered.Status);
         Assert.Equal(98.4375, rendered.Value);
@@ -213,7 +218,7 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_NullProgress_Throws()
     {
-        Assert.Throws<ArgumentNullException>(() => ProcessingRunPresentation.Render((ProcessingRunProgress)null!));
+        Assert.Throws<ArgumentNullException>(() => ProcessingRunPresentation.Render((ProcessingRunProgress)null!, 0));
     }
 
     /// <summary>
@@ -485,7 +490,7 @@ public sealed class ProcessingRunPresentationTests
 
         Assert.Equal(
             [MessageList.Warning, MessageList.Error, MessageList.Information],
-            rendered.Messages.Select(static message => message.List));
+            rendered.Select(static message => message.List));
     }
 
     /// <summary>
@@ -519,7 +524,7 @@ public sealed class ProcessingRunPresentationTests
 
         Assert.Equal(
             [new RenderedMessage(MessageList.Information, "Processing cancelled by user.")],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
@@ -566,7 +571,7 @@ public sealed class ProcessingRunPresentationTests
                         $"Would skip Unavailable.esp: could not find plugin file: {resolvedPluginPath}",
                         "Would fail to open Broken.esp: Unreadable header."))
             ],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
@@ -590,7 +595,7 @@ public sealed class ProcessingRunPresentationTests
 
         var rendered = ProcessingRunPresentation.Render(new PlannedRunOutcome(new PluginRunPlan(plan)));
 
-        var plannedWork = Assert.Single(rendered.Messages);
+        var plannedWork = Assert.Single(rendered);
         Assert.Equal(MessageList.Information, plannedWork.List);
         Assert.StartsWith(
             "Dry run: 40 would be ingested, 0 would be skipped, and 0 would fail.",
@@ -616,7 +621,7 @@ public sealed class ProcessingRunPresentationTests
                     MessageList.Information,
                     @"Would import FormID list file: C:\Imports\formids.txt (1,234,567 bytes)")
             ],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
@@ -638,7 +643,7 @@ public sealed class ProcessingRunPresentationTests
                     MessageList.Information,
                     @"Would import FormID list file: C:\Imports\formids.txt (0 bytes)")
             ],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
@@ -656,7 +661,7 @@ public sealed class ProcessingRunPresentationTests
                     MessageList.Information,
                     @"Would import FormID list file: C:\Imports\formids.txt (file not found)")
             ],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
@@ -808,7 +813,7 @@ public sealed class ProcessingRunPresentationTests
     ///     selection they came from. No executor is involved: an outcome is a value, and rendering one is all this
     ///     suite is about.
     /// </remarks>
-    private static RenderedRunReport RenderPluginRun(params PluginIngestionOutcome[] outcomes)
+    private static ImmutableArray<RenderedMessage> RenderPluginRun(params PluginIngestionOutcome[] outcomes)
     {
         var request = new PluginProcessingRunRequest(
             PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
@@ -823,7 +828,7 @@ public sealed class ProcessingRunPresentationTests
     ///     Asserts the complete rendered report of one completed run: every message, its Message List, and its place
     ///     in the sequence.
     /// </summary>
-    /// <param name="rendered">The report rendered from how the run ended.</param>
+    /// <param name="rendered">The messages rendered from how the run ended.</param>
     /// <param name="expectedCompletion">The exact completion line, the run's only information message.</param>
     /// <param name="expectedWarning">The exact warning message, or null when the run rendered none.</param>
     /// <param name="expectedError">The exact failure message, or null when the run rendered none.</param>
@@ -836,7 +841,7 @@ public sealed class ProcessingRunPresentationTests
     ///     (#148).
     /// </remarks>
     private static void AssertTerminalReport(
-        RenderedRunReport rendered,
+        ImmutableArray<RenderedMessage> rendered,
         string expectedCompletion,
         string? expectedWarning = null,
         string? expectedError = null)
@@ -852,15 +857,15 @@ public sealed class ProcessingRunPresentationTests
                 .. expectedErrors,
                 new RenderedMessage(MessageList.Information, expectedCompletion)
             ],
-            rendered.Messages);
+            rendered);
     }
 
     /// <summary>
     ///     Asserts the complete report of a run whose single selected Plugin was skipped for one reason.
     /// </summary>
-    /// <param name="rendered">The rendered report.</param>
+    /// <param name="rendered">The rendered report messages.</param>
     /// <param name="expectedDetail">The exact skip detail line expected under the warning summary.</param>
-    private static void AssertSingleSkipReport(RenderedRunReport rendered, string expectedDetail)
+    private static void AssertSingleSkipReport(ImmutableArray<RenderedMessage> rendered, string expectedDetail)
     {
         AssertTerminalReport(
             rendered,
@@ -871,9 +876,9 @@ public sealed class ProcessingRunPresentationTests
     /// <summary>
     ///     Asserts the complete report of a run whose single selected Plugin failed to be read.
     /// </summary>
-    /// <param name="rendered">The rendered report.</param>
+    /// <param name="rendered">The rendered report messages.</param>
     /// <param name="expectedDetail">The exact failure detail line expected under the failure summary.</param>
-    private static void AssertSingleFailureReport(RenderedRunReport rendered, string expectedDetail)
+    private static void AssertSingleFailureReport(ImmutableArray<RenderedMessage> rendered, string expectedDetail)
     {
         AssertTerminalReport(
             rendered,

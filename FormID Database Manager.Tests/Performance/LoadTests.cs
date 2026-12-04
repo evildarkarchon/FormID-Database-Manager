@@ -62,9 +62,11 @@ public class LoadTests : IDisposable
             dbPath,
             plugins,
             UpdateMode.Append);
+        var currentProgressValue = 0d;
         var progress = new Progress<ProcessingRunProgress>(update =>
         {
-            var rendered = ProcessingRunPresentation.Render(update);
+            var rendered = ProcessingRunPresentation.Render(update, currentProgressValue);
+            currentProgressValue = rendered.Value;
             _output.WriteLine($"{rendered.Value:F1}% - {rendered.Status}");
         });
 

@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
-using FormID_Database_Manager.ViewModels;
 using Mutagen.Bethesda;
 using Xunit;
 
@@ -164,8 +163,8 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(
             [
                 new MessageListsCleared(),
-                StartingActivity(),
-                .. ProcessingRunPresentation.Render(_executor.Outcome).Messages.Select(MessageAdded.From),
+                new RunActivityReported(ProcessingRunPresentation.RenderStarting()),
+                .. ProcessingRunPresentation.Render(_executor.Outcome).Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries);
@@ -205,8 +204,8 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(
             [
                 new MessageListsCleared(),
-                StartingActivity(),
-                .. rendered.Messages.Select(MessageAdded.From),
+                new RunActivityReported(ProcessingRunPresentation.RenderStarting()),
+                .. rendered.Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries);
@@ -229,7 +228,7 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(
             [
                 new MessageListsCleared(),
-                StartingActivity(),
+                new RunActivityReported(ProcessingRunPresentation.RenderStarting()),
                 new DefaultedDatabasePathReported(admitted.DefaultedDatabasePath, string.Empty)
             ],
             _sink.Entries.Take(3));
@@ -270,14 +269,18 @@ public sealed class ProcessingRunControlTests
         using var sut = CreateSut();
         var run = sut.PressAsync(TextInputs());
         var token = Assert.Single(_executor.ReceivedTokens);
-        var ingesting = ProcessingRunPresentation.Render(new IngestingPlugin(PluginName, 2, 5));
+        var ingesting = ProcessingRunPresentation.Render(
+            new IngestingPlugin(PluginName, 2, 5),
+            ProcessingRunPresentation.RenderStarting().Value);
         _sink.Entries.Clear();
 
         await sut.PressAsync(TextInputs());
 
         Assert.True(token.IsCancellationRequested);
         Assert.Single(_executor.Requests);
-        Assert.Equal([CancellationRequestedActivity(ingesting.Value!.Value)], _sink.Entries);
+        Assert.Equal(
+            [new RunActivityReported(ProcessingRunPresentation.RenderCancellationRequested(ingesting.Value))],
+            _sink.Entries);
 
         gate.SetResult();
         await run;
@@ -299,7 +302,12 @@ public sealed class ProcessingRunControlTests
 
         await sut.PressAsync(TextInputs());
 
-        Assert.Equal([CancellationRequestedActivity(StartingValue())], _sink.Entries);
+        Assert.Equal(
+            [
+                new RunActivityReported(ProcessingRunPresentation.RenderCancellationRequested(
+                    ProcessingRunPresentation.RenderStarting().Value))
+            ],
+            _sink.Entries);
         Assert.Single(_executor.Requests);
         Assert.True(Assert.Single(_executor.ReceivedTokens).IsCancellationRequested);
 
@@ -308,7 +316,54 @@ public sealed class ProcessingRunControlTests
 
         Assert.Equal(
             [
-                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Messages.Select(MessageAdded.From),
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
+                new RunActivityReported(ActivityProjection.None)
+            ],
+            _sink.Entries.Skip(1));
+    }
+
+    /// <summary>
+    ///     Verifies that worker progress arriving after the user pressed Cancel is suppressed so it never overwrites
+    ///     the cancellation-requested status or the carried-forward percentage shown on repeated Cancel presses (#60).
+    /// </summary>
+    [Fact]
+    public async Task PressAsync_ProgressReportedAfterCancelPress_IsSuppressedAndPreservesCancellingStatus()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _executor.Gate = gate.Task;
+        var initialProgress = new IngestingPlugin(PluginName, 2, 5);
+        _executor.ProgressToReport.Add(initialProgress);
+        var renderedInitial = ProcessingRunPresentation.Render(
+            initialProgress,
+            ProcessingRunPresentation.RenderStarting().Value);
+        using var sut = CreateSut();
+        var run = sut.PressAsync(TextInputs());
+        var progress = Assert.Single(_executor.ReceivedProgress);
+        Assert.NotNull(progress);
+        _sink.Entries.Clear();
+
+        await sut.PressAsync(TextInputs());
+
+        var expectedCancelling = new RunActivityReported(
+            ProcessingRunPresentation.RenderCancellationRequested(renderedInitial.Value));
+        Assert.Equal([expectedCancelling], _sink.Entries);
+        _sink.Entries.Clear();
+
+        progress.Report(new IngestingPlugin(PluginName, 3, 5));
+        progress.Report(new ImportingFormIdTextPlugin(PluginName));
+
+        Assert.Empty(_sink.Entries);
+
+        await sut.PressAsync(TextInputs());
+
+        Assert.Equal([expectedCancelling], _sink.Entries);
+
+        gate.SetResult();
+        await run;
+
+        Assert.Equal(
+            [
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries.Skip(1));
@@ -351,10 +406,13 @@ public sealed class ProcessingRunControlTests
         Assert.True(Assert.Single(_executor.CancelledOnArrival));
         Assert.Single(_sink.Entries.OfType<MessageListsCleared>());
         Assert.Single(_sink.Entries.OfType<DefaultedDatabasePathReported>());
-        Assert.Contains(CancellationRequestedActivity(StartingValue()), _sink.Entries);
+        Assert.Contains(
+            new RunActivityReported(ProcessingRunPresentation.RenderCancellationRequested(
+                ProcessingRunPresentation.RenderStarting().Value)),
+            _sink.Entries);
         Assert.Equal(
             [
-                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Messages.Select(MessageAdded.From),
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries.TakeLast(2));
@@ -387,8 +445,9 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(
             [
                 new MessageListsCleared(),
-                CancellationRequestedActivity(StartingValue()),
-                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Messages.Select(MessageAdded.From),
+                new RunActivityReported(ProcessingRunPresentation.RenderCancellationRequested(
+                    ProcessingRunPresentation.RenderStarting().Value)),
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries);
@@ -437,7 +496,7 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(0, ingestion.CallCount);
         Assert.Equal(
             [
-                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Messages.Select(MessageAdded.From),
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries.TakeLast(2));
@@ -463,7 +522,7 @@ public sealed class ProcessingRunControlTests
             new FailedPlugin("Bad.esp", new PluginReadDiagnostic(PluginReadPhase.OpeningPlugin, "Invalid header.")));
         var rendered = ProcessingRunPresentation.Render(_executor.Outcome);
         Assert.True(
-            rendered.Messages.Select(static message => message.List).Distinct().Count() > 1,
+            rendered.Select(static message => message.List).Distinct().Count() > 1,
             "The outcome must render to more than one Message List for the forwarded order to be meaningful.");
         using var sut = CreateSut();
 
@@ -472,8 +531,8 @@ public sealed class ProcessingRunControlTests
         Assert.Equal(
             [
                 new MessageListsCleared(),
-                StartingActivity(),
-                .. rendered.Messages.Select(MessageAdded.From),
+                new RunActivityReported(ProcessingRunPresentation.RenderStarting()),
+                .. rendered.Select(MessageAdded.From),
                 new RunActivityReported(ActivityProjection.None)
             ],
             _sink.Entries);
@@ -506,23 +565,19 @@ public sealed class ProcessingRunControlTests
         var namedPlugin = new ImportingFormIdTextPlugin(PluginName);
         _executor.ProgressToReport.Add(ingesting);
         _executor.ProgressToReport.Add(namedPlugin);
-        var renderedIngesting = ProcessingRunPresentation.Render(ingesting);
-        var renderedNamedPlugin = ProcessingRunPresentation.Render(namedPlugin);
-        Assert.Null(renderedNamedPlugin.Value);
+        var renderedIngesting = ProcessingRunPresentation.Render(
+            ingesting,
+            ProcessingRunPresentation.RenderStarting().Value);
+        var renderedNamedPlugin = ProcessingRunPresentation.Render(namedPlugin, renderedIngesting.Value);
+        Assert.Equal(renderedIngesting.Value, renderedNamedPlugin.Value);
         using var sut = CreateSut();
 
         await sut.PressAsync(TextInputs());
 
         Assert.Equal(
             [
-                new RunActivityReported(new ActivityProjection(
-                    true,
-                    renderedIngesting.Status,
-                    renderedIngesting.Value!.Value)),
-                new RunActivityReported(new ActivityProjection(
-                    true,
-                    renderedNamedPlugin.Status,
-                    renderedIngesting.Value!.Value))
+                new RunActivityReported(renderedIngesting),
+                new RunActivityReported(renderedNamedPlugin)
             ],
             _sink.Entries.Skip(2).Take(2));
     }
@@ -547,7 +602,12 @@ public sealed class ProcessingRunControlTests
 
         var error = MessageAdded.From(ProcessingRunPresentation.RenderFailure(failure));
         Assert.Equal(
-            [new MessageListsCleared(), StartingActivity(), error, new RunActivityReported(ActivityProjection.None)],
+            [
+                new MessageListsCleared(),
+                new RunActivityReported(ProcessingRunPresentation.RenderStarting()),
+                error,
+                new RunActivityReported(ActivityProjection.None)
+            ],
             _sink.Entries);
     }
 
@@ -623,6 +683,42 @@ public sealed class ProcessingRunControlTests
     }
 
     /// <summary>
+    ///     Verifies that worker progress arriving after disposal requested cancellation is suppressed so no further run
+    ///     activity is reported while the cancelled run winds down (#60).
+    /// </summary>
+    [Fact]
+    public async Task Dispose_ProgressReportedAfterDispose_IsSuppressed()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _executor.Gate = gate.Task;
+        _executor.ProgressToReport.Add(new IngestingPlugin(PluginName, 2, 5));
+        var sut = CreateSut();
+        var run = sut.PressAsync(TextInputs());
+        var progress = Assert.Single(_executor.ReceivedProgress);
+        Assert.NotNull(progress);
+        _sink.Entries.Clear();
+
+        sut.Dispose();
+
+        Assert.Empty(_sink.Entries);
+
+        progress.Report(new IngestingPlugin(PluginName, 3, 5));
+        progress.Report(new ImportingFormIdTextPlugin(PluginName));
+
+        Assert.Empty(_sink.Entries);
+
+        gate.SetResult();
+        await run;
+
+        Assert.Equal(
+            [
+                .. ProcessingRunPresentation.Render(new CancelledRunOutcome()).Select(MessageAdded.From),
+                new RunActivityReported(ActivityProjection.None)
+            ],
+            _sink.Entries);
+    }
+
+    /// <summary>
     ///     Verifies that a press after disposal is a programming error that throws, rather than a run failure rendered
     ///     to the errors.
     /// </summary>
@@ -644,34 +740,6 @@ public sealed class ProcessingRunControlTests
     private ProcessingRunControl CreateSut()
     {
         return new ProcessingRunControl(_executor, _defaultDatabaseRoot, _sink);
-    }
-
-    /// <summary>
-    ///     The starting activity Presentation renders, as the sink receives it when a run is admitted.
-    /// </summary>
-    private static RunActivityReported StartingActivity()
-    {
-        var starting = ProcessingRunPresentation.Render(new ProcessingRunStarting());
-        return new RunActivityReported(new ActivityProjection(true, starting.Status, StartingValue()));
-    }
-
-    /// <summary>
-    ///     The percentage the starting activity shows.
-    /// </summary>
-    private static double StartingValue()
-    {
-        return ProcessingRunPresentation.Render(new ProcessingRunStarting()).Value
-               ?? throw new InvalidOperationException("The starting status is expected to carry a percentage.");
-    }
-
-    /// <summary>
-    ///     The cancellation-requested activity Presentation renders, keeping the percentage already shown.
-    /// </summary>
-    /// <param name="shownValue">The percentage on screen when cancellation was requested.</param>
-    private static RunActivityReported CancellationRequestedActivity(double shownValue)
-    {
-        var cancelling = ProcessingRunPresentation.Render(new ProcessingRunCancellationRequested());
-        return new RunActivityReported(new ActivityProjection(true, cancelling.Status, cancelling.Value ?? shownValue));
     }
 
     /// <summary>

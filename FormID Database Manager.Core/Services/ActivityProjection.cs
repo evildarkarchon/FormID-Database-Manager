@@ -1,4 +1,4 @@
-namespace FormID_Database_Manager.ViewModels;
+namespace FormID_Database_Manager.Services;
 
 /// <summary>
 ///     One Workflow Activity's already-rendered report for the User Workflow's progress channel.
@@ -9,7 +9,9 @@ namespace FormID_Database_Manager.ViewModels;
 /// <remarks>
 ///     The projecting module renders its own wording rather than handing the ViewModel a typed activity to render: a
 ///     Processing Run and a Plugin List refresh share no common vocabulary worth inventing, and the Plugin List
-///     Presentation Adapter's activity-to-wording mapping is behaviour it legitimately owns.
+///     Presentation Adapter's activity-to-wording mapping is behaviour it legitimately owns. It lives in
+///     <c>Services</c> alongside <see cref="MessageList" /> and <see cref="RenderedMessage" /> so Processing Run
+///     Presentation and Processing Run Control need no reference to the ViewModels namespace.
 /// </remarks>
 internal readonly record struct ActivityProjection(bool IsActive, string Status, double Value)
 {

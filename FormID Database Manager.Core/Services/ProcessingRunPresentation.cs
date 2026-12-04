@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using FormID_Database_Manager.ViewModels;
 
 namespace FormID_Database_Manager.Services;
 
@@ -10,9 +9,10 @@ namespace FormID_Database_Manager.Services;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         This is a pure renderer: it takes a starting or cancellation-requested fact, a progress report, an outcome,
-///         a refusal reason or a failure, returns what that value implies, writes nothing, and holds no state.
-///         Processing Run Control keeps the run activity, the lock that orders it, and the run's cancellation source,
+///         This is a pure renderer: it takes a progress report, an outcome, a refusal reason or a failure (plus the
+///         shown percentage when a transient status carries it forward), returns the rendered
+///         <see cref="ActivityProjection" /> or <see cref="RenderedMessage" /> values directly, writes nothing, and
+///         holds no state. Processing Run Control keeps the active run's state and the lock that orders its reports,
 ///         and every ViewModel write stays with the User Workflow's sink adapter — all carry comments explaining races
 ///         (issue #60, and a cancel pressed during startup, #104) that a change about locality of wording has no
 ///         business relocating (ADR-0012).
@@ -30,30 +30,38 @@ internal static class ProcessingRunPresentation
     private const int OutcomeDetailLimit = 5;
 
     /// <summary>
-    ///     Renders one transient Processing Run progress report into the status its caller should show.
+    ///     Renders one transient Processing Run progress report into the active <see cref="ActivityProjection" /> its
+    ///     caller should show.
     /// </summary>
     /// <param name="progress">What the run is doing right now.</param>
-    /// <returns>The status text, and the percentage that goes with it when the report implies a new one.</returns>
+    /// <param name="currentValue">
+    ///     The progress percentage currently shown on the channel, carried forward when <paramref name="progress" />
+    ///     implies no new percentage.
+    /// </param>
+    /// <returns>The rendered active projection for the run's progress channel.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="progress" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The report is not one this module knows how to render.</exception>
-    internal static RenderedRunProgress Render(ProcessingRunProgress progress)
+    internal static ActivityProjection Render(ProcessingRunProgress progress, double currentValue)
     {
         ArgumentNullException.ThrowIfNull(progress);
 
         return progress switch
         {
-            PreparingLoadOrder => new RenderedRunProgress("Initializing plugin ingestion...", 0),
-            IngestingPlugin ingesting => new RenderedRunProgress(
+            PreparingLoadOrder => new ActivityProjection(true, "Initializing plugin ingestion...", 0),
+            IngestingPlugin ingesting => new ActivityProjection(
+                true,
                 $"Ingesting plugin {ingesting.Position} of {ingesting.TotalPluginCount}: {ingesting.PluginName}",
                 (double)ingesting.Position / ingesting.TotalPluginCount * 100),
-            OpeningFormIdText => new RenderedRunProgress("Starting processing...", 0),
+            OpeningFormIdText => new ActivityProjection(true, "Starting processing...", 0),
             ImportingFormIdText importing => RenderFormIdTextImport(importing),
             // A named Plugin carries no percentage: reaching a Plugin says nothing new about how far through the file
             // the import is, so the percentage already on screen is the honest one to keep showing.
-            ImportingFormIdTextPlugin plugin => new RenderedRunProgress(
+            ImportingFormIdTextPlugin plugin => new ActivityProjection(
+                true,
                 $"Processing plugin: {plugin.PluginName}",
-                null),
-            ImportedFormIdText imported => new RenderedRunProgress(
+                currentValue),
+            ImportedFormIdText imported => new ActivityProjection(
+                true,
                 $"Completed processing {imported.ImportResult.PluginCount} plugins " +
                 $"({imported.ImportResult.RecordCount:N0} total records)",
                 100),
@@ -65,51 +73,46 @@ internal static class ProcessingRunPresentation
     }
 
     /// <summary>
-    ///     Renders the status an admitted press shows the moment it becomes a Processing Run, before the run has
+    ///     Renders the activity an admitted press shows the moment it becomes a Processing Run, before the run has
     ///     reported any progress of its own.
     /// </summary>
-    /// <param name="starting">The fact that a run was just admitted and is starting.</param>
-    /// <returns>The starting status, at zero percent so the bar starts over for the new run.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="starting" /> is <see langword="null" />.</exception>
-    internal static RenderedRunProgress Render(ProcessingRunStarting starting)
+    /// <returns>The starting activity, at zero percent so the bar starts over for the new run.</returns>
+    internal static ActivityProjection RenderStarting()
     {
-        ArgumentNullException.ThrowIfNull(starting);
-
-        return new RenderedRunProgress("Initializing...", 0);
+        return new ActivityProjection(true, "Initializing...", 0);
     }
 
     /// <summary>
-    ///     Renders the status a press shows when it asks the active Processing Run to cancel.
+    ///     Renders the activity a press shows when it asks the active Processing Run to cancel.
     /// </summary>
-    /// <param name="cancellationRequested">The fact that cancellation of the active run was requested.</param>
-    /// <returns>The cancellation-requested status, with no percentage so the bar stays where the run left it.</returns>
-    /// <exception cref="ArgumentNullException">
-    ///     <paramref name="cancellationRequested" /> is <see langword="null" />.
-    /// </exception>
+    /// <param name="currentValue">
+    ///     The progress percentage currently shown on the channel, carried forward so the bar stays where the run left
+    ///     it.
+    /// </param>
+    /// <returns>The active cancellation-requested projection.</returns>
     /// <remarks>
     ///     This is what the run is doing now, not how it ended, so it is transient progress. It is deliberately not the
     ///     cancellation acknowledgement, which a <see cref="CancelledRunOutcome" /> renders to the information messages
     ///     because the progress channel is handed back as the run ends (#60).
     /// </remarks>
-    internal static RenderedRunProgress Render(ProcessingRunCancellationRequested cancellationRequested)
+    internal static ActivityProjection RenderCancellationRequested(double currentValue)
     {
-        ArgumentNullException.ThrowIfNull(cancellationRequested);
-
-        return new RenderedRunProgress("Cancelling...", null);
+        return new ActivityProjection(true, "Cancelling...", currentValue);
     }
 
     /// <summary>
     ///     Renders one in-flight FormID text import report from the counters it carries.
     /// </summary>
     /// <param name="importing">The import's counters.</param>
-    /// <returns>The status text and its percentage.</returns>
-    private static RenderedRunProgress RenderFormIdTextImport(ImportingFormIdText importing)
+    /// <returns>The active projection with status text and percentage.</returns>
+    private static ActivityProjection RenderFormIdTextImport(ImportingFormIdText importing)
     {
         // A file measured as empty leaves nothing to divide by, so it reads as no progress at all.
         var progressPercent = importing.TotalBytes > 0
             ? (double)importing.BytesRead / importing.TotalBytes * 100
             : 0;
-        return new RenderedRunProgress(
+        return new ActivityProjection(
+            true,
             $"Processing: {progressPercent:F1}% ({importing.RecordCount:N0} records)",
             progressPercent);
     }
@@ -218,16 +221,17 @@ internal static class ProcessingRunPresentation
     }
 
     /// <summary>
-    ///     Renders one Processing Run outcome into the report its caller should show.
+    ///     Renders one Processing Run outcome into the ordered messages its caller should show.
     /// </summary>
     /// <param name="outcome">How the run ended.</param>
     /// <returns>
     ///     The messages the outcome implies, each tagged with the Message List it belongs to, in the order they are to
-    ///     be written: warnings, then errors, then information.
+    ///     be written: warnings, then errors, then information. How a run ended is a terminal fact, so outcomes render
+    ///     only messages and no transient activity (#60, #94).
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="outcome" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The outcome is not one this module knows how to render.</exception>
-    internal static RenderedRunReport Render(ProcessingRunOutcome outcome)
+    internal static ImmutableArray<RenderedMessage> Render(ProcessingRunOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
 
@@ -250,10 +254,10 @@ internal static class ProcessingRunPresentation
     /// </summary>
     /// <param name="report">The complete Plugin Ingestion report in selected-Plugin order.</param>
     /// <returns>
-    ///     The rendered report for the run: its warning message, then its failure message, then its completion line,
+    ///     The rendered messages for the run: its warning message, then its failure message, then its completion line,
     ///     each present only when the run has something to say in that list.
     /// </returns>
-    private static RenderedRunReport RenderPluginRun(PluginIngestionReport report)
+    private static ImmutableArray<RenderedMessage> RenderPluginRun(PluginIngestionReport report)
     {
         var warningDetails = report.Outcomes
             .SelectMany(outcome => outcome switch
@@ -306,41 +310,41 @@ internal static class ProcessingRunPresentation
         // final status on the transient channel, which the run hands back as it ends and would erase (#60, #94).
         messages.Add(new RenderedMessage(MessageList.Information, completionLine));
 
-        return new RenderedRunReport(messages.ToImmutable());
+        return messages.ToImmutable();
     }
 
     /// <summary>
     ///     Renders the completion line of a FormID text-file run from the counts FormID Text Ingestion read.
     /// </summary>
     /// <param name="importResult">The distinct Plugin and valid record counts of the import.</param>
-    /// <returns>The rendered report for the run.</returns>
+    /// <returns>The rendered messages for the run.</returns>
     /// <remarks>
     ///     A text run used to end with a flat "Processing completed successfully!" while discarding these counts, even
     ///     though a selected-Plugin run has always reported its own. This is the one wording change the split makes to
     ///     a completed run.
     /// </remarks>
-    private static RenderedRunReport RenderFormIdTextRun(FormIdTextFileImportResult importResult)
+    private static ImmutableArray<RenderedMessage> RenderFormIdTextRun(FormIdTextFileImportResult importResult)
     {
-        return new RenderedRunReport(
+        return
         [
             new RenderedMessage(
                 MessageList.Information,
                 $"Processing completed successfully: {importResult.PluginCount} Plugins and " +
                 $"{importResult.RecordCount:N0} records.")
-        ]);
+        ];
     }
 
     /// <summary>
     ///     Renders what a dry run would have done.
     /// </summary>
     /// <param name="plan">The planned work.</param>
-    /// <returns>The rendered report for the dry run.</returns>
+    /// <returns>The rendered messages for the dry run.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The plan is not one this module knows how to render.</exception>
     /// <remarks>
     ///     The plan is the dry run's entire output and is therefore terminal, so it goes to the information messages
     ///     rather than the transient channel, which is handed back as soon as the run ends and would erase it (#60).
     /// </remarks>
-    private static RenderedRunReport RenderPlan(ProcessingRunPlan plan)
+    private static ImmutableArray<RenderedMessage> RenderPlan(ProcessingRunPlan plan)
     {
         var plannedWork = plan switch
         {
@@ -349,8 +353,7 @@ internal static class ProcessingRunPresentation
             _ => throw new ArgumentOutOfRangeException(nameof(plan), plan, "Unsupported Processing Run plan.")
         };
 
-        return new RenderedRunReport(
-            plannedWork.Select(static text => new RenderedMessage(MessageList.Information, text)).ToImmutableArray());
+        return plannedWork.Select(static text => new RenderedMessage(MessageList.Information, text)).ToImmutableArray();
     }
 
     /// <summary>
@@ -453,16 +456,16 @@ internal static class ProcessingRunPresentation
     /// <summary>
     ///     Renders the acknowledgement a cancelled run leaves behind.
     /// </summary>
-    /// <returns>The rendered report for the cancelled run.</returns>
+    /// <returns>The rendered messages for the cancelled run.</returns>
     /// <remarks>
     ///     The acknowledgement is a terminal fact and stays off the transient channel for the same reason the plan
     ///     does: the channel is cleared as the run ends, so an acknowledgement written there is erased before the user
     ///     can read it (#60). The cancellation-requested status — what the run is doing rather than how it ended — is
-    ///     rendered separately, from <see cref="ProcessingRunCancellationRequested" />, as transient progress.
+    ///     rendered separately by <see cref="RenderCancellationRequested" /> as transient progress.
     /// </remarks>
-    private static RenderedRunReport RenderCancellation()
+    private static ImmutableArray<RenderedMessage> RenderCancellation()
     {
-        return new RenderedRunReport([new RenderedMessage(MessageList.Information, "Processing cancelled by user.")]);
+        return [new RenderedMessage(MessageList.Information, "Processing cancelled by user.")];
     }
 
     /// <summary>
@@ -560,59 +563,3 @@ internal static class ProcessingRunPresentation
         return $"{prefix}: {ingestedPlugins} ingested, {skippedPlugins} skipped, and {failedPlugins} failed Plugins.";
     }
 }
-
-/// <summary>
-///     One transient Processing Run status, rendered but not yet written anywhere.
-/// </summary>
-/// <param name="Status">The status text for the run's progress channel.</param>
-/// <param name="Value">
-///     The progress percentage, or <see langword="null" /> to keep the percentage already on screen.
-/// </param>
-/// <remarks>
-///     This is deliberately not an <see cref="ActivityProjection" />, the projection the run's owner builds from it:
-///     that type carries a non-nullable percentage and so cannot express "this report changes the words but not the
-///     bar", which is exactly what a Plugin-named text-import report does.
-/// </remarks>
-internal readonly record struct RenderedRunProgress(string Status, double? Value);
-
-/// <summary>
-///     The fact that a press was just admitted and its Processing Run is starting, before the run has reported any
-///     progress of its own.
-/// </summary>
-/// <remarks>
-///     This is not a <see cref="ProcessingRunProgress" /> case, because the run never reports it: whoever admitted the
-///     press does, and the fact carries no data because there is nothing about the run to say yet.
-/// </remarks>
-internal sealed record ProcessingRunStarting;
-
-/// <summary>
-///     The fact that a press asked the active Processing Run to cancel.
-/// </summary>
-/// <remarks>
-///     Like <see cref="ProcessingRunStarting" />, this is reported by whoever owns the active run, not by the run
-///     itself, so it is not a <see cref="ProcessingRunProgress" /> case. It says cancellation was requested, not that
-///     the run has stopped: how the run ended is still the <see cref="ProcessingRunOutcome" /> it returns.
-/// </remarks>
-internal sealed record ProcessingRunCancellationRequested;
-
-/// <summary>
-///     Everything one Processing Run outcome has to say to the user, rendered but not yet written anywhere.
-/// </summary>
-/// <remarks>
-///     <para>
-///         How a run ended is a terminal fact, so the report has only messages and no activity: the transient
-///         progress channel is handed back as the run ends, and a terminal status written there would be erased in the
-///         same tick (#60, #94). Leaving the field out means no outcome can put that defect back.
-///     </para>
-///     <para>
-///         The messages are one sequence rather than one array per Message List, so the order they reach the user is
-///         Presentation's decision, carried as data, and whoever writes them forwards each one's list without a
-///         per-list switch (ADR-0014).
-///     </para>
-/// </remarks>
-/// <param name="Messages">
-///     Every message the outcome implies, each tagged with its Message List, in the order they are to be written:
-///     warnings, then errors, then information. Within a list, messages keep report order. The information messages
-///     are a completed run's completion line, a dry run's plan, or a cancelled run's acknowledgement.
-/// </param>
-internal readonly record struct RenderedRunReport(ImmutableArray<RenderedMessage> Messages);

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using FormID_Database_Manager.ViewModels;
 
 namespace FormID_Database_Manager.Services;
 
@@ -24,9 +23,8 @@ internal sealed class ProcessingRunControl : IDisposable
     private readonly IProcessingRunExecutor _executor;
 
     /// <summary>
-    ///     Guards the run activity this module holds as its state of record, the active run's cancellation source, and
-    ///     disposal, because a Processing Run reports its progress from whatever thread the executor is on while the UI
-    ///     thread decides what a press means.
+    ///     Guards the active run state and disposal, because a Processing Run reports its progress from whatever thread
+    ///     the executor is on while the UI thread decides what a press means.
     /// </summary>
     /// <remarks>
     ///     Every sink call happens while this lock is held. Releasing it first would let two reports racing from the UI
@@ -40,29 +38,21 @@ internal sealed class ProcessingRunControl : IDisposable
 
     private readonly IProcessingRunControlSink _sink;
 
+    /// <summary>
+    ///     The single owned state of the currently active Processing Run, or null while no run is active. Guarded by
+    ///     <see cref="_lock" />.
+    /// </summary>
+    /// <remarks>
+    ///     Created inside the lock the moment admission admits a press, before anything about the run reaches the sink,
+    ///     so a press re-entering from any startup report finds an active run with a token to cancel (#104). Holding
+    ///     the cancellation source, rendered activity, and cancellation-requested flag in one object makes it
+    ///     impossible for those facts to drift apart; the run that created it clears <see cref="_activeRun" /> under
+    ///     the lock before disposing its cancellation source outside the lock, so a cancel can never reach a disposed
+    ///     source.
+    /// </remarks>
+    private ActiveRun? _activeRun;
+
     private bool _disposed;
-
-    /// <summary>
-    ///     The active Processing Run's cancellation source, or null while no run is active. Guarded by
-    ///     <see cref="_lock" />; non-null exactly while <see cref="_runActivity" /> is active.
-    /// </summary>
-    /// <remarks>
-    ///     It is created inside the lock the moment admission admits a press, before anything about the run reaches the
-    ///     sink, so a press re-entering from any startup report finds a token to cancel and the run really is cancelled
-    ///     (#104). It is cancelled only while the lock is held, and released by the run that owns it only after
-    ///     clearing it under the lock, so a cancel can never reach a disposed source.
-    /// </remarks>
-    private CancellationTokenSource? _runCancellationSource;
-
-    /// <summary>
-    ///     The Processing Run's rendered Workflow Activity, held here rather than read back from the sink.
-    /// </summary>
-    /// <remarks>
-    ///     It is the rendered activity, not a typed fact, because a report rendered with no new percentage carries the
-    ///     one already shown forward, and only the rendered value knows what that is (ADR-0012). A press that admission
-    ///     refuses never makes it active.
-    /// </remarks>
-    private ActivityProjection _runActivity = ActivityProjection.None;
 
     /// <summary>
     ///     The root admission defaults a real run's database under, or null or blank when composition could not resolve
@@ -116,7 +106,7 @@ internal sealed class ProcessingRunControl : IDisposable
             }
 
             _disposed = true;
-            _runCancellationSource?.Cancel();
+            _activeRun?.RequestCancellation();
         }
     }
 
@@ -146,7 +136,7 @@ internal sealed class ProcessingRunControl : IDisposable
             return;
         }
 
-        await RunAdmittedAsync(admitted.Request, admitted.CancellationSource);
+        await RunAdmittedAsync(admitted.Request, admitted.ActiveRun);
     }
 
     /// <summary>
@@ -154,7 +144,7 @@ internal sealed class ProcessingRunControl : IDisposable
     /// </summary>
     /// <param name="inputs">The captured inputs.</param>
     /// <returns>
-    ///     The admitted request and the cancellation source created for it, which the caller now owns; or null when the
+    ///     The admitted request and the active run state created for it, which the caller now owns; or null when the
     ///     press cancelled the active run or was refused, and has already been fully reported.
     /// </returns>
     /// <exception cref="ObjectDisposedException">The module was disposed.</exception>
@@ -169,17 +159,18 @@ internal sealed class ProcessingRunControl : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 
-            if (_runCancellationSource is { } activeRun)
+            if (_activeRun is { } activeRun)
             {
                 // Cancelled inside the lock, so the run this press found active is the run it cancels. A press after
                 // cancellation was already requested cancels an already-cancelled source, which changes nothing.
-                activeRun.Cancel();
+                activeRun.RequestCancellation();
                 // The cancellation-requested status is what the run is doing now, not how it ended, so it belongs on the
                 // transient channel; the acknowledgement is the cancelled outcome's, in the message lists (#60). It
-                // carries no percentage, so the bar stays where the run left it. The message lists are left alone, so
-                // the user keeps reading the messages of the run being cancelled.
-                var cancelling = ProcessingRunPresentation.Render(new ProcessingRunCancellationRequested());
-                ReportRunActivityLocked(cancelling);
+                // carries the shown percentage forward so the bar stays where the run left it. The message lists are
+                // left alone, so the user keeps reading the messages of the run being cancelled.
+                var cancelling = ProcessingRunPresentation.RenderCancellationRequested(activeRun.Activity.Value);
+                activeRun.Activity = cancelling;
+                _sink.ReportRunActivity(cancelling);
                 return null;
             }
 
@@ -210,26 +201,23 @@ internal sealed class ProcessingRunControl : IDisposable
     ///     The database path captured with the press, reported with a defaulted path so the sink's adapter can keep an
     ///     edit made since.
     /// </param>
-    /// <returns>The admitted request with the cancellation source created for it.</returns>
+    /// <returns>The admitted request with the active run state created for it.</returns>
     private AdmittedPress StartAdmittedRunLocked(AdmittedRun admitted, string? capturedDatabasePath)
     {
-        // The run's token and its active activity both exist before the first report reaches the sink: the list clear,
-        // the starting activity and the defaulted path all raise notifications that can re-enter a press, and that
-        // press must find an active run with a token to cancel rather than a run with nothing to cancel yet (#104).
-        var cancellationSource = new CancellationTokenSource();
-        _runCancellationSource = cancellationSource;
-        // This is the transition into an active run, so it sets the activity itself rather than going through
-        // ReportRunActivityLocked, which never changes whether a run is active and reports as it applies. The
-        // starting activity is still built by the same rule every later report uses.
-        var starting = NextActiveRunActivity(ProcessingRunPresentation.Render(new ProcessingRunStarting()));
-        _runActivity = starting;
+        // The active run — with its cancellation source and starting activity — exists before the first report reaches
+        // the sink: the list clear, the starting activity and the defaulted path all raise notifications that can
+        // re-enter a press, and that press must find an active run with a token to cancel rather than a run with
+        // nothing to cancel yet (#104).
+        var starting = ProcessingRunPresentation.RenderStarting();
+        var activeRun = new ActiveRun(new CancellationTokenSource(), starting);
+        _activeRun = activeRun;
 
         // Every press that does not cancel starts all three message lists over first, information included, so what
         // the user reads afterwards is only what this press produced (#95).
         _sink.ClearMessageLists();
-        // A press re-entering from the list clear has already reported its cancellation-requested activity, which is
-        // what the run is doing now; publishing the starting activity after it would put the older status back.
-        if (_runActivity == starting)
+        // A press re-entering from the list clear has already cancelled this run and reported its
+        // cancellation-requested activity; publishing the starting activity after it would put the older status back.
+        if (!activeRun.IsCancellationRequested)
         {
             _sink.ReportRunActivity(starting);
         }
@@ -241,7 +229,7 @@ internal sealed class ProcessingRunControl : IDisposable
             _sink.ReportDefaultedDatabasePath(defaultedDatabasePath, capturedDatabasePath);
         }
 
-        return new AdmittedPress(admitted.Request, cancellationSource);
+        return new AdmittedPress(admitted.Request, activeRun);
     }
 
     /// <summary>
@@ -249,12 +237,13 @@ internal sealed class ProcessingRunControl : IDisposable
     ///     back.
     /// </summary>
     /// <param name="request">The admitted request.</param>
-    /// <param name="cancellationSource">
-    ///     The run's cancellation source, created by <see cref="StartAdmittedRunLocked" />. This method's
-    ///     <c>finally</c> clears and releases it, which is only correct for the press that created it.
+    /// <param name="activeRun">
+    ///     The active run state created by <see cref="StartAdmittedRunLocked" />. This method's <c>finally</c> clears
+    ///     <see cref="_activeRun" /> and releases its cancellation source, which is only correct for the press that
+    ///     created it.
     /// </param>
     /// <returns>A task that completes after the run finishes, fails, or observes cancellation.</returns>
-    private async Task RunAdmittedAsync(ProcessingRunRequest request, CancellationTokenSource cancellationSource)
+    private async Task RunAdmittedAsync(ProcessingRunRequest request, ActiveRun activeRun)
     {
         try
         {
@@ -262,8 +251,8 @@ internal sealed class ProcessingRunControl : IDisposable
             // its worker and returns the cancelled outcome, so that press ends with the normal acknowledgement.
             var outcome = await _executor.ExecuteAsync(
                 request,
-                new RunProgressReporter(this, cancellationSource),
-                cancellationSource.Token);
+                new RunProgressReporter(this, activeRun),
+                activeRun.CancellationSource.Token);
             ReportOutcome(outcome);
         }
         // Every run failure takes this one route. Which failure is shown unwrapped — an Unresolvable Master, whose own
@@ -281,17 +270,15 @@ internal sealed class ProcessingRunControl : IDisposable
             {
                 // Returning to no activity hands the progress channel back rather than blanking it: a Plugin List
                 // refresh still scanning underneath this run keeps showing its own progress, by the ViewModel's
-                // precedence rule.
-                _runActivity = ActivityProjection.None;
-                _sink.ReportRunActivity(_runActivity);
-                // Cleared together with the activity, so no press can find the run inactive yet still holding a
-                // source, nor cancel the source after the release below.
-                _runCancellationSource = null;
+                // precedence rule. Clearing _activeRun before reporting ensures no press can find the run inactive yet
+                // still cancel its source, nor cancel the source after the release below.
+                _activeRun = null;
+                _sink.ReportRunActivity(ActivityProjection.None);
             }
 
             // Released only after the executor has returned, so nothing still reads the token, and outside the lock
-            // because every cancel happens under it and now finds no source.
-            cancellationSource.Dispose();
+            // because every cancel happens under it and now finds no active run.
+            activeRun.CancellationSource.Dispose();
         }
     }
 
@@ -309,11 +296,11 @@ internal sealed class ProcessingRunControl : IDisposable
     /// </remarks>
     private void ReportOutcome(ProcessingRunOutcome outcome)
     {
-        var rendered = ProcessingRunPresentation.Render(outcome);
+        var messages = ProcessingRunPresentation.Render(outcome);
 
         lock (_lock)
         {
-            foreach (var message in rendered.Messages)
+            foreach (var message in messages)
             {
                 ReportMessageLocked(message);
             }
@@ -334,90 +321,86 @@ internal sealed class ProcessingRunControl : IDisposable
     }
 
     /// <summary>
-    ///     Renders one transient report from a run's progress channel and reports it, unless that run has ended.
+    ///     Renders one transient report from a run's progress channel and reports it, unless that run has ended or
+    ///     cancellation has already been requested.
     /// </summary>
     /// <param name="runProgress">What the run said it is doing.</param>
-    /// <param name="reportingRunCancellation">
-    ///     The cancellation source of the run that reported. It is that run's identity: the active run is the one whose
-    ///     source <see cref="_runCancellationSource" /> holds.
+    /// <param name="reportingRun">
+    ///     The active run state of the run that reported. Its reference identity identifies the run: the active run is
+    ///     the one <see cref="_activeRun" /> holds.
     /// </param>
     /// <remarks>
-    ///     A report whose run is no longer the active one — its source was cleared as it ended, or replaced by a later
-    ///     run's — is dropped, so a finished run never puts a stale status back on the channel.
+    ///     A report whose run is no longer the active one — or has already had cancellation requested by the user or
+    ///     by disposal — is dropped without rendering, so a finished or cancelling run never replaces the
+    ///     cancellation-requested status or puts a stale status back on the channel (#60).
     /// </remarks>
-    private void ReportProgress(ProcessingRunProgress runProgress, CancellationTokenSource reportingRunCancellation)
+    private void ReportProgress(ProcessingRunProgress runProgress, ActiveRun reportingRun)
     {
-        var rendered = ProcessingRunPresentation.Render(runProgress);
+        ArgumentNullException.ThrowIfNull(runProgress);
 
         lock (_lock)
         {
-            if (!ReferenceEquals(_runCancellationSource, reportingRunCancellation))
+            if (!ReferenceEquals(_activeRun, reportingRun) || reportingRun.IsCancellationRequested)
             {
                 return;
             }
 
-            ReportRunActivityLocked(rendered);
+            var activity = ProcessingRunPresentation.Render(runProgress, reportingRun.Activity.Value);
+            reportingRun.Activity = activity;
+            _sink.ReportRunActivity(activity);
         }
     }
 
     /// <summary>
-    ///     Reports new activity for the active run, carrying the last percentage forward when the render omits one,
-    ///     with the caller holding <see cref="_lock" />.
-    /// </summary>
-    /// <param name="rendered">The already-rendered status, and its percentage or null to keep the one shown.</param>
-    /// <remarks>
-    ///     Whether a run is active is never changed here, and nothing is reported while no run is active.
-    /// </remarks>
-    private void ReportRunActivityLocked(RenderedRunProgress rendered)
-    {
-        if (!_runActivity.IsActive)
-        {
-            return;
-        }
-
-        _runActivity = NextActiveRunActivity(rendered);
-        _sink.ReportRunActivity(_runActivity);
-    }
-
-    /// <summary>
-    ///     Builds the active run activity a rendered report implies, with the caller holding <see cref="_lock" />.
-    /// </summary>
-    /// <param name="rendered">The already-rendered status, and its percentage or null to keep the one shown.</param>
-    /// <returns>
-    ///     An active activity with the rendered status, and the rendered percentage or, when the render omits one, the
-    ///     percentage the current activity shows.
-    /// </returns>
-    /// <remarks>
-    ///     This is the only place the carry-forward rule lives, for the starting activity and every later report alike.
-    ///     It reads <see cref="_runActivity" /> but neither changes it nor reports anything.
-    /// </remarks>
-    private ActivityProjection NextActiveRunActivity(RenderedRunProgress rendered)
-    {
-        return new ActivityProjection(true, rendered.Status, rendered.Value ?? _runActivity.Value);
-    }
-
-    /// <summary>
-    ///     An admitted press: the request to run and the cancellation source created for it inside the lock.
+    ///     An admitted press: the request to run and the active run state created for it inside the lock.
     /// </summary>
     /// <param name="Request">The request admission built.</param>
-    /// <param name="CancellationSource">The run's cancellation source, released by the press that runs it.</param>
-    private sealed record AdmittedPress(ProcessingRunRequest Request, CancellationTokenSource CancellationSource);
+    /// <param name="ActiveRun">The run state owned by the press that runs it.</param>
+    private sealed record AdmittedPress(ProcessingRunRequest Request, ActiveRun ActiveRun);
+
+    /// <summary>
+    ///     The single owned state of the currently active Processing Run, guarded by <see cref="_lock" />.
+    /// </summary>
+    /// <param name="cancellationSource">The run's cancellation source, released when the run finishes.</param>
+    /// <param name="initialActivity">The starting activity rendered when the run was admitted.</param>
+    private sealed class ActiveRun(CancellationTokenSource cancellationSource, ActivityProjection initialActivity)
+    {
+        public CancellationTokenSource CancellationSource { get; } = cancellationSource;
+
+        public ActivityProjection Activity { get; set; } = initialActivity;
+
+        public bool IsCancellationRequested { get; private set; }
+
+        /// <summary>
+        ///     Records that cancellation was requested and cancels the run's token source.
+        /// </summary>
+        /// <remarks>
+        ///     Marking cancellation requested before cancelling ensures any synchronous token callback or racing worker
+        ///     progress report already sees this run as cancelling.
+        /// </remarks>
+        public void RequestCancellation()
+        {
+            IsCancellationRequested = true;
+            CancellationSource.Cancel();
+        }
+    }
 
     /// <summary>
     ///     The progress reporter one run is handed, which tags each report with the run it came from.
     /// </summary>
     /// <param name="owner">The module the run belongs to.</param>
-    /// <param name="runCancellation">
-    ///     The run's cancellation source, used as its identity: a report that arrives once this is no longer the active
-    ///     run's source is dropped by <see cref="ProcessingRunControl.ReportProgress" />.
+    /// <param name="activeRun">
+    ///     The active run state, used as the run's identity: a report that arrives once this is no longer the active
+    ///     run, or once cancellation has been requested for it, is dropped by
+    ///     <see cref="ProcessingRunControl.ReportProgress" />.
     /// </param>
-    private sealed class RunProgressReporter(ProcessingRunControl owner, CancellationTokenSource runCancellation)
+    private sealed class RunProgressReporter(ProcessingRunControl owner, ActiveRun activeRun)
         : IProgress<ProcessingRunProgress>
     {
         /// <inheritdoc />
         public void Report(ProcessingRunProgress value)
         {
-            owner.ReportProgress(value, runCancellation);
+            owner.ReportProgress(value, activeRun);
         }
     }
 }

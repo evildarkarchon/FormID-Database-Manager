@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
@@ -661,8 +660,9 @@ public class UserWorkflowTests
         _fileDialogService.Setup(x => x.SelectGameDirectory())
             .ReturnsAsync(FileDialogResult.Success(@"D:\Games\Skyrim"));
         var ingestingProgress = new IngestingPlugin("User.esp", 2, 5);
-        var ingesting = ProcessingRunPresentation.Render(ingestingProgress);
-        Assert.NotNull(ingesting.Value);
+        var ingesting = ProcessingRunPresentation.Render(
+            ingestingProgress,
+            ProcessingRunPresentation.RenderStarting().Value);
         _processingRunExecutor.ProgressToReport.Add(ingestingProgress);
         _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginRunPlan(new PluginIngestionPlan(
             new PluginProcessingRunRequest(
@@ -684,7 +684,7 @@ public class UserWorkflowTests
         await sut.ProcessFormIdsAsync();
 
         Assert.Equal(ingesting.Status, statusAfterRefresh);
-        Assert.Equal(ingesting.Value.Value, valueAfterRefresh);
+        Assert.Equal(ingesting.Value, valueAfterRefresh);
         Assert.DoesNotContain(projectedStatuses, status => status.StartsWith("Scanning", StringComparison.Ordinal));
         // The run's own reports are the only thing the channel ever showed, and it ends empty.
         Assert.Equal([StartingStatus(), ingesting.Status, string.Empty], projectedStatuses);
@@ -739,7 +739,7 @@ public class UserWorkflowTests
     /// </summary>
     private static string StartingStatus()
     {
-        return ProcessingRunPresentation.Render(new ProcessingRunStarting()).Status;
+        return ProcessingRunPresentation.RenderStarting().Status;
     }
 
     /// <summary>
@@ -919,7 +919,7 @@ public class UserWorkflowTests
         var executor = new RecordingProcessingRunExecutor([])
         {
             Gate = gate.Task,
-            OnExecute = token => token.Register(dispatcher.Drain)
+            OnExecute = token => token.Register(() => dispatcher.Drain())
         };
         _pluginListGameLoadOrders.PluginNames = ["User.esp"];
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
@@ -1228,50 +1228,6 @@ public class UserWorkflowTests
         _viewModel.DatabasePath = DatabasePath;
         var confirmed = await ConfirmPluginListAsync(sut, ["User.esp"]);
         sut.SetPluginSelection(confirmed.MembershipVersion, "User.esp", true);
-    }
-
-    /// <summary>
-    ///     Holds posted work until a test drains it, reporting UI-thread access only while that work runs.
-    /// </summary>
-    private sealed class RecordingThreadDispatcher : IThreadDispatcher
-    {
-        private readonly ConcurrentQueue<Action> _postedActions = new();
-        private bool _hasAccess;
-        private int _postCount;
-
-        public int PendingCount => _postedActions.Count;
-
-        public int PostCount => Volatile.Read(ref _postCount);
-
-        public void Post(Action action)
-        {
-            Interlocked.Increment(ref _postCount);
-            _postedActions.Enqueue(action);
-        }
-
-        public bool CheckAccess()
-        {
-            return _hasAccess;
-        }
-
-        /// <summary>
-        ///     Runs queued work, including anything that work posts, until the queue is empty.
-        /// </summary>
-        public void Drain()
-        {
-            while (_postedActions.TryDequeue(out var action))
-            {
-                _hasAccess = true;
-                try
-                {
-                    action();
-                }
-                finally
-                {
-                    _hasAccess = false;
-                }
-            }
-        }
     }
 
     private sealed class RecordingPluginListGameLoadOrders(List<PluginListSource> refreshes)

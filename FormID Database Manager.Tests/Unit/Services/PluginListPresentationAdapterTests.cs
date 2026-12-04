@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
@@ -578,55 +577,6 @@ public sealed class PluginListPresentationAdapterTests
         public void CompleteOlder(params string[] pluginNames)
         {
             _olderResult.SetResult(Discovered(pluginNames));
-        }
-    }
-
-    private sealed class RecordingThreadDispatcher : IThreadDispatcher
-    {
-        private readonly ConcurrentQueue<Action> _postedActions = new();
-        private bool _hasAccess;
-        private int _postCount;
-
-        public int PendingCount => _postedActions.Count;
-
-        public int PostCount => Volatile.Read(ref _postCount);
-
-        public void Post(Action action)
-        {
-            Interlocked.Increment(ref _postCount);
-            _postedActions.Enqueue(action);
-        }
-
-        public bool CheckAccess()
-        {
-            return _hasAccess;
-        }
-
-        public bool RunNext()
-        {
-            if (!_postedActions.TryDequeue(out var action))
-            {
-                return false;
-            }
-
-            _hasAccess = true;
-            try
-            {
-                action();
-            }
-            finally
-            {
-                _hasAccess = false;
-            }
-
-            return true;
-        }
-
-        public void Drain()
-        {
-            while (RunNext())
-            {
-            }
         }
     }
 }

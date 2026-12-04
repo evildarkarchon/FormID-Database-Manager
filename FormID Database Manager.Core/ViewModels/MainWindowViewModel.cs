@@ -19,6 +19,8 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly ObservableCollection<PluginListItem> _filteredPlugins = [];
 
     private readonly ObservableCollection<PluginListItem> _plugins = [];
+    private readonly ActivityProjectionChannel _runActivityChannel;
+    private readonly ActivityProjectionChannel _scanActivityChannel;
 
     [ObservableProperty] private string _databasePath = string.Empty;
 
@@ -78,6 +80,8 @@ public partial class MainWindowViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         _dispatcher = dispatcher;
+        _runActivityChannel = new ActivityProjectionChannel(_dispatcher, ApplyRunActivityProjectionCore);
+        _scanActivityChannel = new ActivityProjectionChannel(_dispatcher, ApplyScanActivityProjectionCore);
         DetectedDirectories = new ReadOnlyObservableCollection<string>(_detectedDirectories);
         Plugins = new ReadOnlyObservableCollection<PluginListItem>(_plugins);
         FilteredPlugins = new ReadOnlyObservableCollection<PluginListItem>(_filteredPlugins);
@@ -231,34 +235,28 @@ public partial class MainWindowViewModel : ObservableObject
     ///     Projects the Processing Run's Workflow Activity through the dispatcher that owns this ViewModel.
     /// </summary>
     /// <param name="runActivity">The User Workflow's complete already-rendered run report.</param>
-    /// <remarks>The User Workflow is the only writer of this fact; nothing else may call this.</remarks>
+    /// <remarks>
+    ///     The User Workflow is the only writer of this fact; nothing else may call this. Updates pass through a
+    ///     monotonic latest-state coalescing channel so an earlier off-thread progress post can never overwrite a newer
+    ///     UI-thread write such as cancellation or idle hand-back (#60).
+    /// </remarks>
     internal void ApplyRunActivityProjection(ActivityProjection runActivity)
     {
-        if (!_dispatcher.CheckAccess())
-        {
-            // One posted action, as with Game Context: an observer must never pair one activity's status with
-            // another's progress value.
-            _dispatcher.Post(() => ApplyRunActivityProjectionCore(runActivity));
-            return;
-        }
-
-        ApplyRunActivityProjectionCore(runActivity);
+        _runActivityChannel.Project(runActivity);
     }
 
     /// <summary>
     ///     Projects the Plugin List refresh's Workflow Activity through the dispatcher that owns this ViewModel.
     /// </summary>
     /// <param name="scanActivity">The Plugin List Presentation Adapter's complete already-rendered scan report.</param>
-    /// <remarks>The Plugin List Presentation Adapter is the only writer of this fact; nothing else may call this.</remarks>
+    /// <remarks>
+    ///     The Plugin List Presentation Adapter is the only writer of this fact; nothing else may call this. Updates
+    ///     pass through a monotonic latest-state coalescing channel so rapid off-thread bursts collapse to the latest
+    ///     snapshot and a stale post can never overwrite a newer UI-thread write (#60).
+    /// </remarks>
     internal void ApplyScanActivityProjection(ActivityProjection scanActivity)
     {
-        if (!_dispatcher.CheckAccess())
-        {
-            _dispatcher.Post(() => ApplyScanActivityProjectionCore(scanActivity));
-            return;
-        }
-
-        ApplyScanActivityProjectionCore(scanActivity);
+        _scanActivityChannel.Project(scanActivity);
     }
 
     /// <summary>
@@ -620,5 +618,117 @@ public partial class MainWindowViewModel : ObservableObject
             MessageList.Information => _informationMessages,
             _ => throw new UnreachableException($"AddMessage admitted an undefined Message List: {list}.")
         };
+    }
+
+    /// <summary>
+    ///     Orders and coalesces mixed-thread updates for one Workflow Activity projection onto the UI dispatcher.
+    /// </summary>
+    /// <remarks>
+    ///     Posting a captured projection per off-thread call lets an older worker post run after a newer inline
+    ///     UI-thread write such as cancellation or idle hand-back, overwriting it (#60). Assigning a monotonic sequence
+    ///     under one lock and draining only the latest unapplied snapshot preserves strict recency across threads while
+    ///     collapsing rapid off-thread bursts into a single posted UI update.
+    /// </remarks>
+    private sealed class ActivityProjectionChannel
+    {
+        private readonly Action<ActivityProjection> _apply;
+        private readonly IThreadDispatcher _dispatcher;
+        private readonly Action _drainAction;
+        private readonly Lock _lock = new();
+        private long _appliedSequence;
+        private bool _drainScheduled;
+        private ActivityProjection _latestProjection = ActivityProjection.None;
+        private long _latestSequence;
+
+        /// <summary>
+        ///     Creates a monotonic latest-state channel for one Workflow Activity slot.
+        /// </summary>
+        /// <param name="dispatcher">The dispatcher that owns the ViewModel's UI thread.</param>
+        /// <param name="apply">Applies one complete projection snapshot on the UI thread.</param>
+        public ActivityProjectionChannel(
+            IThreadDispatcher dispatcher,
+            Action<ActivityProjection> apply)
+        {
+            _dispatcher = dispatcher;
+            _apply = apply;
+            _drainAction = Drain;
+        }
+
+        /// <summary>
+        ///     Records <paramref name="projection" /> as the latest value and either applies it immediately on the UI
+        ///     thread or ensures one drain is queued on <see cref="_dispatcher" />.
+        /// </summary>
+        /// <param name="projection">The complete rendered activity snapshot to project.</param>
+        public void Project(ActivityProjection projection)
+        {
+            if (_dispatcher.CheckAccess())
+            {
+                // Advance both latest and applied sequences before raising notifications, so a re-entrant UI-thread
+                // update sees this sequence and advances past it, and any earlier queued worker drain becomes a no-op.
+                lock (_lock)
+                {
+                    _latestSequence++;
+                    _latestProjection = projection;
+                    _appliedSequence = _latestSequence;
+                }
+
+                _apply(projection);
+                return;
+            }
+
+            bool shouldPost;
+            lock (_lock)
+            {
+                _latestSequence++;
+                _latestProjection = projection;
+                shouldPost = !_drainScheduled;
+                if (shouldPost)
+                {
+                    _drainScheduled = true;
+                }
+            }
+
+            if (shouldPost)
+            {
+                try
+                {
+                    // One posted action per burst, reading the latest snapshot when the UI thread runs it: an observer
+                    // never pairs one activity's status with another's value, nor sees a superseded worker update.
+                    _dispatcher.Post(_drainAction);
+                }
+                catch
+                {
+                    // Release the pending-drain flag if the dispatcher rejects the post so a later update can retry;
+                    // at worst an already-queued drain runs as a harmless no-op because sequences are monotonic.
+                    lock (_lock)
+                    {
+                        _drainScheduled = false;
+                    }
+
+                    throw;
+                }
+            }
+        }
+
+        /// <summary>
+        ///     Applies the latest recorded projection on the UI thread unless a newer update has already been applied.
+        /// </summary>
+        private void Drain()
+        {
+            ActivityProjection projectionToApply;
+            lock (_lock)
+            {
+                _drainScheduled = false;
+                if (_latestSequence <= _appliedSequence)
+                {
+                    return;
+                }
+
+                _appliedSequence = _latestSequence;
+                projectionToApply = _latestProjection;
+            }
+
+            _apply(projectionToApply);
+        }
     }
 }

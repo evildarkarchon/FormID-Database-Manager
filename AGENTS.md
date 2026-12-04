@@ -68,7 +68,10 @@ renaming Core members or changing project boundaries. In particular:
   - creates the run's cancellation token inside its gate the moment it admits the run, before reporting anything, so a
     cancel pressed during startup is never dropped;
   - reports rendered activity and messages to a sink, which has a sink adapter that `UserWorkflow` composes over the
-    ViewModel, and calls the sink while holding its lock to keep the #60 ordering;
+    ViewModel; it calls the sink while holding its lock and suppresses further worker progress for a run once
+    cancellation is requested (by Cancel or `Dispose()`), while `MainWindowViewModel` applies monotonic latest-state
+    coalescing to Workflow Activity projections so queued off-thread posts cannot overwrite newer UI-thread writes
+    (#60);
   - throws `ObjectDisposedException` for a press after disposal rather than rendering it.
 - `ProcessingRunExecutor` executes one typed Processing Run request with the cancellation token Processing Run Control
   hands it, reports its transient progress, and returns how it ended. It holds no run state:

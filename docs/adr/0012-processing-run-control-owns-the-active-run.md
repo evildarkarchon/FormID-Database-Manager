@@ -112,6 +112,27 @@ The rest of each stands:
 - admission is pure and runs before any run exists;
 - every ViewModel write is performed by `UserWorkflow`, now through its sink adapter.
 
+> Note (2026-12-03): Three refinements tighten active-run ownership, #60 ordering, and Presentation's surface without
+> changing `IProcessingRunControlSink` or `IThreadDispatcher`:
+>
+> - **Unified active-run state and post-cancel progress suppression.** `ProcessingRunControl` now holds one active-run
+>   state combining the cancellation source, current run activity, and cancellation-requested state instead of parallel
+>   fields. Once cancellation is requested (by a user Cancel press or by `Dispose()`), subsequent worker progress reports
+>   for that run are suppressed so `"Cancelling..."` cannot flicker back to progress. A repeated Cancel press still
+>   reports the cancellation-requested activity carrying the shown percentage forward.
+> - **Mixed-thread #60 ordering in `MainWindowViewModel`.** `ProcessingRunControl` still calls its sink while holding
+>   its lock. In addition, `MainWindowViewModel` now applies monotonic latest-state coalescing for both Workflow Activity
+>   projections (`ApplyRunActivityProjection` and `ApplyScanActivityProjection`), closing the mixed-thread #60 race where
+>   an earlier queued off-thread worker progress post could execute after an immediate UI-thread `"Cancelling..."` or
+>   `ActivityProjection.None` write and overwrite it, while also collapsing progress bursts.
+> - **Direct rendering and `ActivityProjection` namespace.** `ProcessingRunPresentation` remains a pure, stateless
+>   renderer and retires `ProcessingRunStarting`, `ProcessingRunCancellationRequested`, `RenderedRunReport`, and
+>   `RenderedRunProgress`, rendering starting, cancellation-requested, and progress directly to `ActivityProjection`
+>   (taking the current percentage to carry forward) and outcomes directly to `ImmutableArray<RenderedMessage>`
+>   (ADR-0007). `ActivityProjection` moved from `FormID_Database_Manager.ViewModels` to
+>   `FormID_Database_Manager.Services`, so `ProcessingRunControl` and `ProcessingRunPresentation` no longer reference
+>   `ViewModels`.
+
 ## Considered options
 
 - **Merge the gate into the executor.** Rejected. The executor would take captured inputs and admit them itself, which
