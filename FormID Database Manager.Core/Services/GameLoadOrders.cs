@@ -7,7 +7,7 @@ namespace FormID_Database_Manager.Services;
 /// <summary>
 ///     Owns available-Plugin discovery and selected-Plugin read preparation for Game Load Orders.
 /// </summary>
-public sealed class GameLoadOrders : IGameLoadOrders
+internal sealed class GameLoadOrders : IGameLoadOrders
 {
     private readonly IGameLoadOrderEnvironment _environment;
 

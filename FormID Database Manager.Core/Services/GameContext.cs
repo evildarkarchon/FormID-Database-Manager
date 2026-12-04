@@ -180,21 +180,17 @@ internal sealed class GameContext : IDisposable
     }
 
     /// <summary>
-    ///     Makes an explicit Advanced Mode value authoritative and refreshes the current Plugin List source.
+    ///     Makes an explicit Advanced Mode value authoritative and forwards it synchronously to the Plugin List.
     /// </summary>
     /// <param name="advancedMode">The Advanced Mode value selected by the user.</param>
-    /// <returns>A task that completes after applicable Plugin List discovery finishes.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     The Advanced Mode or authoritative GameRelease is unsupported, or discovery returns an unsupported result.
-    /// </exception>
-    /// <exception cref="OperationCanceledException">Current Plugin discovery propagates an unexpected cancellation.</exception>
-    /// <exception cref="AggregateException">A registered Plugin List refresh cancellation callback throws.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="advancedMode" /> is unsupported.</exception>
     /// <exception cref="ObjectDisposedException">The borrowed Plugin List has been disposed.</exception>
     /// <remarks>
-    ///     The authoritative snapshot is reported before discovery starts. Programming and fatal discovery failures
-    ///     propagate unchanged, and Plugin List discovery may continue off the caller thread.
+    ///     The authoritative snapshot is reported before updating the Plugin List. Because Advanced Mode is an
+    ///     in-memory projection inside the Plugin List rather than a disk refresh, this transition is synchronous and
+    ///     does not cancel or restart any in-flight discovery or installed-location lookup.
     /// </remarks>
-    internal Task SetAdvancedModeAsync(AdvancedMode advancedMode)
+    internal void SetAdvancedMode(AdvancedMode advancedMode)
     {
         if (advancedMode is not AdvancedMode.Off and not AdvancedMode.On)
         {
@@ -206,13 +202,15 @@ internal sealed class GameContext : IDisposable
 
         if (_current.AdvancedMode == advancedMode)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        // Display mode changes do not retire location resolution; a current lookup reads this latest snapshot
-        // when it eventually requests Plugin List refresh.
+        // Display mode changes do not retire location resolution; a current lookup only refreshes the Plugin List
+        // Source, and the Plugin List projects with its latest Advanced Mode.
         Publish(_current with { AdvancedMode = advancedMode });
-        return RefreshPluginsForCurrentGameContextAsync();
+        // Read _current.AdvancedMode after Publish rather than forwarding the local parameter: a sink notification can
+        // re-enter SetAdvancedMode with a newer value, and forwarding the stale parameter afterwards would overwrite it.
+        _pluginList.SetAdvancedMode(_current.AdvancedMode);
     }
 
     /// <summary>
@@ -394,7 +392,7 @@ internal sealed class GameContext : IDisposable
             }
         }
 
-        await _pluginList.RefreshAsync(source, _current.AdvancedMode);
+        await _pluginList.RefreshAsync(source);
     }
 
     /// <summary>
@@ -419,7 +417,7 @@ internal sealed class GameContext : IDisposable
             return;
         }
 
-        await _pluginList.RefreshAsync(source, _current.AdvancedMode);
+        await _pluginList.RefreshAsync(source);
     }
 
     /// <summary>

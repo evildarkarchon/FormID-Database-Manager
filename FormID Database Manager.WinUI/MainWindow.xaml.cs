@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
@@ -106,16 +106,16 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
     /// <summary>
-    ///     Forwards the explicit Advanced Mode value to the authoritative User Workflow.
+    ///     Forwards the explicit Advanced Mode value synchronously to the authoritative User Workflow.
     /// </summary>
     /// <param name="sender">The CheckBox whose selected mode is forwarded.</param>
     /// <param name="e">The click event details.</param>
-    private async void AdvancedModeCheckBox_Click(object sender, RoutedEventArgs e)
+    private void AdvancedModeCheckBox_Click(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -124,12 +124,11 @@ public sealed partial class MainWindow : Window, IDisposable
                 return;
             }
 
-            var advancedMode = checkBox.IsChecked == true ? AdvancedMode.On : AdvancedMode.Off;
-            await _userWorkflow.SetAdvancedModeAsync(advancedMode);
+            _userWorkflow.SetAdvancedMode(checkBox.IsChecked == true);
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
@@ -144,7 +143,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
@@ -159,7 +158,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
@@ -174,7 +173,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 
@@ -183,7 +182,14 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </summary>
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
-        _userWorkflow.SelectAllPlugins();
+        try
+        {
+            _userWorkflow.SelectAllPlugins();
+        }
+        catch (Exception ex)
+        {
+            _userWorkflow.ReportUnexpectedError(ex);
+        }
     }
 
     /// <summary>
@@ -191,7 +197,14 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </summary>
     private void SelectNone_Click(object sender, RoutedEventArgs e)
     {
-        _userWorkflow.SelectNoPlugins();
+        try
+        {
+            _userWorkflow.SelectNoPlugins();
+        }
+        catch (Exception ex)
+        {
+            _userWorkflow.ReportUnexpectedError(ex);
+        }
     }
 
     /// <summary>
@@ -199,15 +212,22 @@ public sealed partial class MainWindow : Window, IDisposable
     /// </summary>
     private void PluginCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox { DataContext: PluginListItem plugin } checkBox)
+        try
         {
-            return;
-        }
+            if (sender is not CheckBox { DataContext: PluginListItem plugin } checkBox)
+            {
+                return;
+            }
 
-        _userWorkflow.SetPluginSelection(
-            plugin.MembershipVersion,
-            plugin.Name,
-            checkBox.IsChecked == true);
+            _userWorkflow.SetPluginSelection(
+                plugin.MembershipVersion,
+                plugin.Name,
+                checkBox.IsChecked == true);
+        }
+        catch (Exception ex)
+        {
+            _userWorkflow.ReportUnexpectedError(ex);
+        }
     }
 
     /// <summary>
@@ -221,7 +241,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            ViewModel.AddMessage(MessageList.Error, $"Unexpected error: {ex.Message}");
+            _userWorkflow.ReportUnexpectedError(ex);
         }
     }
 }

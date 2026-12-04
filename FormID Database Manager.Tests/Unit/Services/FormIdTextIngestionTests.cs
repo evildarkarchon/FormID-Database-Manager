@@ -331,17 +331,18 @@ public sealed class FormIdTextIngestionTests : IDisposable
     ///     Verifies that every Plugin is reported the first time the file mentions it, in file order and identically
     ///     under both Update Modes, each before its first row reaches the writer.
     /// </summary>
-    /// <param name="updateMode">The Update Mode the request carries.</param>
+    /// <param name="updateModeName">The name of the Update Mode the request carries.</param>
     /// <remarks>
     ///     Running both modes is the point: whether a newly seen Plugin is worth naming to the user is the Processing
     ///     Run's decision, so FormID Text Ingestion's reports must not vary with the Update Mode at all.
     /// </remarks>
     [Theory]
-    [InlineData(UpdateMode.Append)]
-    [InlineData(UpdateMode.ReplacePluginRecords)]
+    [InlineData(nameof(UpdateMode.Append))]
+    [InlineData(nameof(UpdateMode.ReplacePluginRecords))]
     public async Task IngestAsync_SeveralPlugins_ReportsEachPluginOnFirstEncounterBeforeItsFirstRow(
-        UpdateMode updateMode)
+        string updateModeName)
     {
+        var updateMode = Enum.Parse<UpdateMode>(updateModeName);
         var path = await WriteFormIdTextFileAsync(
             "first_encounters.txt",
             [

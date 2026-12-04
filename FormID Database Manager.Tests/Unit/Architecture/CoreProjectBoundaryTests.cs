@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -17,7 +18,27 @@ namespace FormID_Database_Manager.Tests.Unit.Architecture;
 public class CoreProjectBoundaryTests
 {
     /// <summary>
-    /// Verifies that the solution contains the UI-neutral core project required by the WinUI migration.
+    ///     Supplies the eight non-Presentation workflow, run, and ingestion files and their closed sets of permitted
+    ///     non-exception string literals (ADR-0007, ADR-0010, ADR-0012, ADR-0013, ADR-0017).
+    /// </summary>
+    public static TheoryData<string, string[], bool> NonPresentationStringLiteralAllowlists => new()
+    {
+        { "ProcessingRunControl.cs", [], true },
+        { "GameContext.cs", [], true },
+        { "ProcessingRun.cs", [], true },
+        { "FormIdTextIngestion.cs", [], false },
+        { "ViewModelProcessingRunControlSink.cs", [], false },
+        { "ViewModelGameContextSink.cs", [], false },
+        { "ProcessingRunAdmission.cs", ["FormID Database Manager", "Databases", ".db"], true },
+        {
+            "UserWorkflow.cs",
+            ["Error selecting database", "Error selecting FormID list file", ": ", "Unexpected error: "],
+            false
+        }
+    };
+
+    /// <summary>
+    ///     Verifies that the solution contains the UI-neutral core project required by the WinUI migration.
     /// </summary>
     [Fact]
     public void Solution_IncludesCoreProject()
@@ -34,7 +55,7 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    /// Verifies that the core project remains free of legacy desktop UI package and source dependencies.
+    ///     Verifies that the core project remains free of legacy desktop UI package and source dependencies.
     /// </summary>
     [Fact]
     public void CoreProject_DoesNotReferenceLegacyDesktopUi()
@@ -54,10 +75,7 @@ public class CoreProjectBoundaryTests
             packageName.Contains(legacyDesktopPackagePrefix, StringComparison.OrdinalIgnoreCase));
 
         var sourceFiles = Directory.EnumerateFiles(coreProjectDirectory, "*.cs", SearchOption.AllDirectories)
-            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}",
-                StringComparison.OrdinalIgnoreCase))
-            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
-                StringComparison.OrdinalIgnoreCase));
+            .Where(path => !IsBuildOutput(path));
 
         foreach (var sourceFile in sourceFiles)
         {
@@ -68,40 +86,58 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    /// Verifies that core exposes the file-dialog contract needed by desktop picker services.
+    ///     Verifies that Core's <c>public</c> surface is the exact closed set of seven types the WinUI shell needs and
+    ///     that Core grants <c>InternalsVisibleTo</c> only to the test project, letting the compiler enforce the
+    ///     Core-to-WinUI seam (ADR-0017).
     /// </summary>
     [Fact]
-    public void CoreProject_DefinesFileDialogContract()
+    public void CoreProject_PublicSurfaceAndInternalsVisibleTo_EnforceShellSeam()
     {
-        var contractPath = Path.Combine(GetCoreProjectDirectory(), "Services", "IFileDialogService.cs");
+        var coreAssembly = typeof(UserWorkflow).Assembly;
+        Type[] expectedPublicTypes =
+        [
+            typeof(FileDialogResult),
+            typeof(FileDialogResultKind),
+            typeof(IFileDialogService),
+            typeof(IThreadDispatcher),
+            typeof(MainWindowViewModel),
+            typeof(PluginListItem),
+            typeof(UserWorkflow)
+        ];
+        var actualPublicTypes = coreAssembly
+            .GetExportedTypes()
+            .OrderBy(static type => type.Name, StringComparer.Ordinal)
+            .ToArray();
 
-        Assert.True(File.Exists(contractPath), $"File-dialog contract was not found at {contractPath}.");
+        Assert.Equal(expectedPublicTypes, actualPublicTypes);
 
-        var source = File.ReadAllText(contractPath);
+        var projectPath = Path.Combine(GetCoreProjectDirectory(), "FormID Database Manager.Core.csproj");
+        var project = XDocument.Load(projectPath);
+        var projectInternalsVisibleTo = project
+            .Descendants("InternalsVisibleTo")
+            .Select(static element => element.Attribute("Include")?.Value ?? string.Empty)
+            .OrderBy(static assemblyName => assemblyName, StringComparer.Ordinal)
+            .ToArray();
+        var assemblyInternalsVisibleTo = coreAssembly
+            .GetCustomAttributes<InternalsVisibleToAttribute>()
+            .Select(static attribute => attribute.AssemblyName)
+            .OrderBy(static assemblyName => assemblyName, StringComparer.Ordinal)
+            .ToArray();
 
-        Assert.Contains("public interface IFileDialogService", source, StringComparison.Ordinal);
-        Assert.Contains("Task<FileDialogResult> SelectGameDirectory()", source, StringComparison.Ordinal);
-        Assert.Contains("Task<FileDialogResult> SelectDatabaseFile()", source, StringComparison.Ordinal);
-        Assert.Contains("Task<FileDialogResult> SelectFormIdListFile()", source, StringComparison.Ordinal);
-
-        var resultPath = Path.Combine(GetCoreProjectDirectory(), "Services", "FileDialogResult.cs");
-        var resultSource = File.ReadAllText(resultPath);
-        Assert.Contains("public enum FileDialogResultKind", resultSource, StringComparison.Ordinal);
-        Assert.Contains("Success", resultSource, StringComparison.Ordinal);
-        Assert.Contains("Cancelled", resultSource, StringComparison.Ordinal);
-        Assert.Contains("Failure", resultSource, StringComparison.Ordinal);
+        Assert.Equal(["FormID Database Manager.Tests"], projectInternalsVisibleTo);
+        Assert.Equal(["FormID Database Manager.Tests"], assemblyInternalsVisibleTo);
     }
 
     /// <summary>
-    /// Verifies that WinUI can only read the complete Game Context projection, its stable directory collection, and
-    /// the Workflow Activity channel derived from the two projected activity facts.
+    ///     Verifies that WinUI can only read the complete Game Context projection, its stable directory collection, and
+    ///     the Workflow Activity channel derived from the two projected activity facts.
     /// </summary>
     /// <param name="propertyName">The projected property whose public shape is verified.</param>
     /// <remarks>
-    /// The progress properties are pinned here for the same reason the Game Context ones are: a public setter would
-    /// let a third writer back onto the progress channel and reintroduce the collision the precedence rule removes.
-    /// The Message Lists are pinned because the ViewModel owns them (ADR-0014): a setter would let a consumer replace
-    /// a list and bypass <c>AddMessage</c> and <c>ClearMessageLists</c>.
+    ///     The progress properties are pinned here for the same reason the Game Context ones are: a public setter would
+    ///     let a third writer back onto the progress channel and reintroduce the collision the precedence rule removes.
+    ///     The Message Lists are pinned because the ViewModel owns them (ADR-0014): a setter would let a consumer replace
+    ///     a list and bypass <c>AddMessage</c> and <c>ClearMessageLists</c>.
     /// </remarks>
     [Theory]
     [InlineData(nameof(MainWindowViewModel.SelectedGame))]
@@ -128,8 +164,8 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    /// Verifies that each Message List is exposed as a read-only collection, so no consumer can append to, clear, or
-    /// replace it except through the ViewModel's Message List operations (ADR-0014).
+    ///     Verifies that each Message List is exposed as a read-only collection, so no consumer can append to, clear, or
+    ///     replace it except through the ViewModel's Message List operations (ADR-0014).
     /// </summary>
     /// <param name="propertyName">The Message List property whose public type is verified.</param>
     [Theory]
@@ -146,60 +182,14 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    /// Verifies that the progress surface a caller could write directly is gone, leaving the two activity projections
-    /// as the only way onto the progress channel.
-    /// </summary>
-    /// <param name="memberName">The retired member name that must not reappear in any form.</param>
-    [Theory]
-    [InlineData("UpdateProgress")]
-    [InlineData("ResetProgress")]
-    [InlineData("IsScanning")]
-    [InlineData("IsProcessing")]
-    public void RetiredProgressMembers_ViewModelSurface_NoLongerExist(string memberName)
-    {
-        var members = typeof(MainWindowViewModel).GetMember(
-            memberName,
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-        Assert.Empty(members);
-    }
-
-    /// <summary>
-    /// Verifies that production SQLite ownership remains inside the FormID Record Store and retired setup seams stay
-    /// absent from every source area.
+    ///     Verifies that production SQLite ownership remains inside the FormID Record Store.
     /// </summary>
     [Fact]
-    public void RepositorySources_AfterStoreOwnershipContract_KeepSqliteOwnershipInsideFormIdRecordStore()
+    public void ProductionSources_SqliteOwnership_RemainsInsideFormIdRecordStore()
     {
         var repositoryRoot = FindRepositoryRoot();
         var coreProjectDirectory = GetCoreProjectDirectory();
         var winUiProjectDirectory = Path.Combine(repositoryRoot, "FormID Database Manager.WinUI");
-        var sourceDirectories = new[]
-        {
-            coreProjectDirectory,
-            winUiProjectDirectory,
-            Path.Combine(repositoryRoot, "FormID Database Manager.TestUtilities"),
-            Path.Combine(repositoryRoot, "FormID Database Manager.Tests")
-        };
-
-        var sourceFiles = sourceDirectories
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .ToArray();
-
-        var retiredSetupTypeNames = new[]
-        {
-            string.Concat("Database", "Service"),
-            string.Concat("Database", "Fixture")
-        };
-        var retiredSetupReferences = sourceFiles
-            .Where(path => retiredSetupTypeNames.Any(typeName =>
-                File.ReadAllText(path).Contains(typeName, StringComparison.Ordinal)))
-            .Select(path => Path.GetRelativePath(repositoryRoot, path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Empty(retiredSetupReferences);
 
         var productionSqliteOwners = new[] { coreProjectDirectory, winUiProjectDirectory }
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
@@ -234,102 +224,23 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies that the wording the FormID Record Store used to write onto its progress path has not come back,
-    ///     neither in the Store nor in FormID Text Ingestion, which now owns that progress, leaving both the words and
-    ///     the decision to name a Plugin to whoever renders the counters it reports.
+    ///     Verifies that the Processing Run progress vocabulary is the exact closed six-case set — with no failure case
+    ///     and with <see cref="OpeningFormIdText" /> as an explicit case alongside <see cref="ImportingFormIdText" />'s
+    ///     counter fields (ADR-0007).
     /// </summary>
-    /// <remarks>
-    ///     This pins the three retired sentences by name rather than proving the absence of prose in general, which no
-    ///     source-text guard can do. What the app does say is pinned by <c>ProcessingRunPresentationTests</c>, not here.
-    /// </remarks>
     [Fact]
-    public void FormIdRecordStoreAndFormIdTextIngestion_TextImportProgress_DoNotContainTheRetiredProgressWording()
-    {
-        var servicesDirectory = Path.Combine(GetCoreProjectDirectory(), "Services");
-
-        foreach (var sourceFile in new[] { "FormIdRecordStore.cs", "FormIdTextIngestion.cs" })
-        {
-            var source = File.ReadAllText(Path.Combine(servicesDirectory, sourceFile));
-
-            Assert.DoesNotContain("Starting processing", source, StringComparison.Ordinal);
-            Assert.DoesNotContain("Processing plugin", source, StringComparison.Ordinal);
-            Assert.DoesNotContain("Completed processing", source, StringComparison.Ordinal);
-        }
-    }
-
-    /// <summary>
-    ///     Verifies that every string a Processing Run once wrote has left the run, and that the event type those
-    ///     strings travelled on is gone from every source area rather than reshaped.
-    /// </summary>
-    /// <remarks>
-    ///     Issue #66, under parent #61. A run now reports typed progress and returns a typed outcome, so the executor
-    ///     holds no user-facing wording at all. Like the Store guard above this pins the retired sentences by name
-    ///     rather than proving the absence of prose in general, which no source-text guard can do; what the run does
-    ///     say is pinned by <c>ProcessingRunPresentationTests</c> instead.
-    /// </remarks>
-    [Fact]
-    public void ProcessingRunExecutor_AfterTypedProgress_ContainsNoUserFacingWordingAndNoRetiredEventType()
-    {
-        var repositoryRoot = FindRepositoryRoot();
-        var processingRunSource = File.ReadAllText(
-            Path.Combine(GetCoreProjectDirectory(), "Services", "ProcessingRun.cs"));
-
-        foreach (var retiredWording in new[]
-                 {
-                     "Starting processing",
-                     "Processing plugin",
-                     "Processing: ",
-                     "Initializing plugin ingestion",
-                     // The space is what keeps this off the IngestingPlugin progress case, which is a type name the
-                     // run legitimately mentions rather than wording it writes.
-                     "Ingesting plugin",
-                     "Completed processing",
-                     "Processing completed",
-                     "Error during processing",
-                     "Would process"
-                 })
-        {
-            Assert.DoesNotContain(retiredWording, processingRunSource, StringComparison.Ordinal);
-        }
-
-        // Split so this guard does not trip over its own spelling of the name it forbids.
-        var retiredEventTypeName = string.Concat("ProcessingRun", "Event");
-        var retiredEventReferences = new[]
-            {
-                GetCoreProjectDirectory(),
-                Path.Combine(repositoryRoot, "FormID Database Manager.WinUI"),
-                Path.Combine(repositoryRoot, "FormID Database Manager.TestUtilities"),
-                Path.Combine(repositoryRoot, "FormID Database Manager.Tests")
-            }
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains(retiredEventTypeName, StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(repositoryRoot, path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Empty(retiredEventReferences);
-    }
-
-    /// <summary>
-    ///     Verifies that the Processing Run progress vocabulary has no failure case, and that Processing Run
-    ///     Presentation no longer renders one: a failure reaches the user once, as an error message rendered from the
-    ///     exception, never as transient progress the run's cleanup erases.
-    /// </summary>
-    /// <remarks>
-    ///     Issue #104, under parent #102 (user stories 12 and 30). The cases are found by reflection, so this pins the
-    ///     closed set the run may report rather than the absence of one name.
-    /// </remarks>
-    [Fact]
-    public void ProcessingRunProgress_AfterTheStatelessExecutor_HasNoFailureCase()
+    public void ProcessingRunProgress_ClosedVocabulary_ContainsOnlyTheSixLiveCases()
     {
         var progressCases = typeof(ProcessingRunProgress).Assembly.GetTypes()
             .Where(static type => type.IsSubclassOf(typeof(ProcessingRunProgress)))
             .Select(static type => type.Name)
             .Order(StringComparer.Ordinal)
             .ToArray();
-        var presentationSource = File.ReadAllText(
-            Path.Combine(GetCoreProjectDirectory(), "Services", "ProcessingRunPresentation.cs"));
+        var importingParameters = typeof(ImportingFormIdText).GetConstructors()
+            .Select(static constructor => constructor.GetParameters())
+            .Single(static parameters => parameters.All(static parameter => parameter.ParameterType == typeof(long)))
+            .Select(static parameter => parameter.Name!)
+            .ToArray();
 
         Assert.Equal(
             [
@@ -341,167 +252,99 @@ public class CoreProjectBoundaryTests
                 nameof(PreparingLoadOrder)
             ],
             progressCases);
-        Assert.DoesNotContain("Error during processing", presentationSource, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    ///     Verifies that a FormID text import's opening is a case of its own at the run level, and that neither the
-    ///     executor nor Processing Run Presentation reads it out of a zero record count any more.
-    /// </summary>
-    /// <remarks>
-    ///     Issue #112, under parent #108 (ADR-0007, 2026-10-18 note). The counter case no longer names a Plugin, so a
-    ///     report of no records cannot mean anything but counters; this pins the retired decode by its text so it does
-    ///     not creep back beside the explicit case.
-    /// </remarks>
-    [Fact]
-    public void ProcessingRunProgress_FormIdTextOpening_IsAnExplicitCaseNotADecodedRecordCount()
-    {
-        var importingParameters = typeof(ImportingFormIdText).GetConstructors()
-            .Select(static constructor => constructor.GetParameters())
-            .Single(static parameters => parameters.All(static parameter => parameter.ParameterType == typeof(long)))
-            .Select(static parameter => parameter.Name!)
-            .ToArray();
-        var servicesDirectory = Path.Combine(GetCoreProjectDirectory(), "Services");
-        var presentationSource = File.ReadAllText(Path.Combine(servicesDirectory, "ProcessingRunPresentation.cs"));
-        var executorSource = File.ReadAllText(Path.Combine(servicesDirectory, "ProcessingRun.cs"));
-
         Assert.Equal(["RecordCount", "BytesRead", "TotalBytes"], importingParameters);
         Assert.DoesNotContain(
             typeof(OpeningFormIdText).GetProperties(),
             static property => property.DeclaringType == typeof(OpeningFormIdText));
-        Assert.DoesNotContain("RecordCount == 0", presentationSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("RecordCount == 0", executorSource, StringComparison.Ordinal);
     }
 
     /// <summary>
-    ///     Verifies that neither Processing Run Admission, Processing Run Control, the User Workflow nor the Game Context
-    ///     writes a refusal sentence of its own: admission returns a typed reason and <c>ProcessingRunPresentation</c>
-    ///     alone renders it (ADR-0010).
+    ///     Verifies that neither the User Workflow, its run sink adapter, nor Processing Run Control catches
+    ///     <see cref="UnresolvableMasterException" /> separately: <c>ProcessingRunPresentation</c> alone decides which
+    ///     run failure is rendered unwrapped (ADR-0006, ADR-0012).
     /// </summary>
-    /// <param name="sourceFileName">The Core service source that must hold no refusal wording.</param>
-    /// <remarks>
-    ///     Each sentence is pinned in full. A Browse with no detectable game legitimately asks the user to select a
-    ///     game from the dropdown, in wording <c>GameContextPresentation</c> owns, so only the complete refusal
-    ///     sentence, ending in "first.", is forbidden. What a refusal does say is pinned by
-    ///     <c>ProcessingRunPresentationTests</c>. Issue
-    ///     #105 moved the refusal report from the User Workflow to Processing Run Control, which is the row that
-    ///     matters now. The User Workflow row still guards something real: the workflow captures every press before
-    ///     Processing Run Control sees it and writes its own picker errors straight to the ViewModel, so it is the one
-    ///     place a pre-check, such as refusing an empty selection before the press is handed on, could show a refusal
-    ///     that bypasses admission and Presentation. Issue #120 moved the run sink adapter, which writes every refusal to
-    ///     the ViewModel, out of <c>UserWorkflow.cs</c> into its own file, so that file keeps the row the workflow's
-    ///     source used to cover for it.
-    /// </remarks>
-    [Theory]
-    [InlineData("ProcessingRunAdmission.cs")]
-    [InlineData("ProcessingRunControl.cs")]
-    [InlineData("UserWorkflow.cs")]
-    [InlineData("ViewModelProcessingRunControlSink.cs")]
-    [InlineData("GameContext.cs")]
-    public void RunAdmissionCallers_RefusalReasons_ContainNoRefusalSentence(string sourceFileName)
-    {
-        var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
-
-        foreach (var refusalSentence in new[]
-                 {
-                     "Please select a game from the dropdown first.",
-                     "Game directory must be specified when processing plugins",
-                     "The plugin list is still loading for this directory.",
-                     "The plugin list for this directory did not load.",
-                     "No plugins selected",
-                     "Choose a database file"
-                 })
-        {
-            Assert.DoesNotContain(refusalSentence, source, StringComparison.Ordinal);
-        }
-    }
-
-    /// <summary>
-    ///     Verifies that neither the User Workflow nor Processing Run Control writes the starting or the
-    ///     cancellation-requested status itself, or decides which run failure is shown unwrapped:
-    ///     <c>ProcessingRunPresentation</c> renders all three (ADR-0006, ADR-0012).
-    /// </summary>
-    /// <param name="sourceFileName">The Core service source that reports run statuses and failures.</param>
-    /// <remarks>
-    ///     Issue #103, under parent #102; issue #105 added Processing Run Control, which now reports all three. The
-    ///     statuses are searched for among the string literals rather than in the raw text, so a comment may still
-    ///     quote them. The failure rule is pinned as the absence of a catch clause for
-    ///     <see cref="UnresolvableMasterException" />, because such a clause is exactly how the rule used to live in the
-    ///     User Workflow. What the user reads is pinned by <c>ProcessingRunPresentationTests</c>. Issue #120 moved the run
-    ///     sink adapter out of <c>UserWorkflow.cs</c>, so its own file takes over the coverage the workflow's row gave it.
-    /// </remarks>
+    /// <param name="sourceFileName">The Core service source that reports run failures.</param>
     [Theory]
     [InlineData("UserWorkflow.cs")]
     [InlineData("ViewModelProcessingRunControlSink.cs")]
     [InlineData("ProcessingRunControl.cs")]
-    public void RunReporters_RunStatusesAndFailures_AreRenderedOnlyByProcessingRunPresentation(string sourceFileName)
+    public void RunReporters_UnresolvableMasterFailure_IsNotCaughtOutsideProcessingRunPresentation(string sourceFileName)
     {
         var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
 
-        var literals = SourceStringLiterals.Extract(source).Select(static literal => literal.Text).ToArray();
-
-        Assert.DoesNotContain("Initializing...", literals);
-        Assert.DoesNotContain("Cancelling...", literals);
         Assert.DoesNotMatch(@"catch\s*\(\s*UnresolvableMasterException\b", source);
     }
 
     /// <summary>
-    ///     Verifies that Processing Run Control holds no user-facing sentence at all: the only string literals it may
-    ///     contain are exception diagnostics (ADR-0012).
+    ///     Verifies that non-Presentation workflow, run, and ingestion sources contain no unexpected string literals
+    ///     outside exception constructors and each file's closed allowlist (ADR-0007, ADR-0010, ADR-0012, ADR-0013,
+    ///     ADR-0017).
     /// </summary>
+    /// <param name="sourceFileName">The Core service source file to scan.</param>
+    /// <param name="permittedLiterals">The closed set of non-exception string literals permitted in that file.</param>
+    /// <param name="hasExceptionDiagnostics">
+    ///     Whether the file contains at least one exception-constructor diagnostic literal to guard the scanner.
+    /// </param>
     /// <remarks>
-    ///     Issue #105, under parent #102. Like the admission guard below, this closes the set rather than pattern-matching
-    ///     wording. The permitted set outside exception constructors is empty, so any new literal fails until a reviewer
-    ///     decides whether it is wording, which belongs in <c>ProcessingRunPresentation</c>, or something that earns a
-    ///     place in this list. A literal passed straight to an exception constructor is diagnostic text for a
-    ///     programming error, not something a run says.
+    ///     Closing the permitted set per file replaces retired-sentence denylists: any new literal fails until a
+    ///     reviewer decides whether it is user-facing wording (which belongs in Presentation) or earns a place in the
+    ///     file's allowlist. Literals passed straight to exception constructors are diagnostic text for programming
+    ///     errors rather than user-facing prose.
     /// </remarks>
-    [Fact]
-    public void ProcessingRunControl_StringLiterals_AreOnlyExceptionDiagnostics()
+    [Theory]
+    [MemberData(nameof(NonPresentationStringLiteralAllowlists))]
+    public void NonPresentationWorkflowSources_StringLiterals_StayWithinClosedAllowlist(
+        string sourceFileName,
+        string[] permittedLiterals,
+        bool hasExceptionDiagnostics)
     {
-        var controlSource = File.ReadAllText(
-            Path.Combine(GetCoreProjectDirectory(), "Services", "ProcessingRunControl.cs"));
-        string[] permittedLiterals = [];
+        var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
 
-        var literals = SourceStringLiterals.Extract(controlSource);
+        var literals = SourceStringLiterals.Extract(source);
         var unexpectedLiterals = literals
             .Where(static literal => !literal.IsExceptionArgument)
             .Select(static literal => literal.Text)
             .Where(text => !permittedLiterals.Contains(text, StringComparer.Ordinal))
             .ToArray();
 
-        // Guards the guard: the module's own unreachable-case diagnostic proves the scanner still reads this file.
-        Assert.Contains(literals, static literal => literal.IsExceptionArgument);
+        if (hasExceptionDiagnostics)
+        {
+            // Guards the guard: the module's own exception diagnostics prove the scanner still reads this file.
+            Assert.Contains(literals, static literal => literal.IsExceptionArgument);
+        }
+
         Assert.Empty(unexpectedLiterals);
     }
 
     /// <summary>
-    ///     Verifies that Game Context holds no user-facing sentence at all: the only string literals it may contain are
-    ///     exception diagnostics (ADR-0013).
+    ///     Verifies the literal scanner the closed-allowlist guard depends on, so that guard cannot pass because the
+    ///     scanner stopped seeing literals.
     /// </summary>
-    /// <remarks>
-    ///     Issue #115, under parent #114, mirroring the Processing Run Control guard above. Game Context reports typed
-    ///     notices and <c>GameContextPresentation</c> renders them, so the permitted set outside exception constructors
-    ///     is empty: any new literal fails until a reviewer decides whether it is wording, which belongs in
-    ///     Presentation, or something that earns a place in this list.
-    /// </remarks>
     [Fact]
-    public void GameContext_StringLiterals_AreOnlyExceptionDiagnostics()
+    public void SourceStringLiterals_MixedSource_FindsEveryLiteralOutsideComments()
     {
-        var gameContextSource = File.ReadAllText(
-            Path.Combine(GetCoreProjectDirectory(), "Services", "GameContext.cs"));
-        string[] permittedLiterals = [];
+        const string source =
+            "// \"in a line comment\"\n" +
+            "/* \"in a block comment\" */\n" +
+            "private const string Folder = \"Databases\";\n" +
+            "var quote = '\"';\n" +
+            "var path = $\"{Table(\"inner\")}.db\";\n" +
+            "var verbatim = @\"C:\\Games \"\"quoted\"\"\";\n" +
+            "var refusal = \"No plugins selected\";\n" +
+            "throw new ArgumentException(\"Bad directory.\", nameof(path));\n";
 
-        var literals = SourceStringLiterals.Extract(gameContextSource);
-        var unexpectedLiterals = literals
-            .Where(static literal => !literal.IsExceptionArgument)
-            .Select(static literal => literal.Text)
-            .Where(text => !permittedLiterals.Contains(text, StringComparer.Ordinal))
-            .ToArray();
+        var literals = SourceStringLiterals.Extract(source);
 
-        // Guards the guard: the unsupported Advanced Mode diagnostic proves the scanner still reads this file.
-        Assert.Contains(literals, static literal => literal.IsExceptionArgument);
-        Assert.Empty(unexpectedLiterals);
+        Assert.Equal(
+            [
+                ("Databases", false),
+                ("inner", false),
+                (".db", false),
+                (@"C:\Games ""quoted""", false),
+                ("No plugins selected", false),
+                ("Bad directory.", true)
+            ],
+            literals.Select(static literal => (literal.Text, literal.IsExceptionArgument)));
     }
 
     /// <summary>
@@ -581,139 +424,6 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies that the intermediate presentation transport types retired when <c>ProcessingRunPresentation</c>
-    ///     began rendering directly to <see cref="ActivityProjection" /> and <c>ImmutableArray&lt;RenderedMessage&gt;</c>
-    ///     no longer exist in Core (ADR-0007, 2026-12-03).
-    /// </summary>
-    /// <param name="retiredTypeName">The retired presentation type name that must not reappear in Core.</param>
-    [Theory]
-    [InlineData("RenderedRunProgress")]
-    [InlineData("ProcessingRunStarting")]
-    [InlineData("ProcessingRunCancellationRequested")]
-    [InlineData("RenderedRunReport")]
-    public void CoreAssembly_ProcessingRunPresentation_ContainsNoRetiredTransportType(string retiredTypeName)
-    {
-        Assert.DoesNotContain(
-            typeof(ProcessingRunPresentation).Assembly.GetTypes(),
-            type => type.Name == retiredTypeName);
-    }
-
-    /// <summary>
-    ///     Verifies that Processing Run Admission holds no user-facing sentence at all, not only none of the known
-    ///     refusals: every string literal it contains is either a default-path segment or exception diagnostic text
-    ///     (issue #89, ADR-0010).
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         No wording heuristic can do this. "No plugins selected" carries no punctuation and is shorter than the
-    ///         "FormID Database Manager" folder name, so punctuation, word counts and capitalisation would all either
-    ///         miss a real refusal or reject a real path segment. The guard therefore closes the set instead: admission
-    ///         may contain only the literals listed here, so a new literal fails until a reviewer decides whether it is
-    ///         wording (which belongs in <c>ProcessingRunPresentation</c>) or another path segment (which joins the
-    ///         list).
-    ///     </para>
-    ///     <para>
-    ///         Comments are skipped, so a doc comment may still quote a sentence, and an interpolated literal is reduced
-    ///         to its literal text, so <c>$"{tableName}.db"</c> counts as <c>.db</c>. A literal passed straight to an
-    ///         exception constructor is exempt: it is diagnostic text for a programming or input error, which reaches
-    ///         the user only behind the generic unexpected-failure prefix that <c>ProcessingRunPresentation</c> owns.
-    ///     </para>
-    /// </remarks>
-    [Fact]
-    public void ProcessingRunAdmission_StringLiterals_AreOnlyDefaultPathSegmentsOrExceptionDiagnostics()
-    {
-        var admissionSource = File.ReadAllText(
-            Path.Combine(GetCoreProjectDirectory(), "Services", "ProcessingRunAdmission.cs"));
-        string[] defaultPathSegments = ["FormID Database Manager", "Databases", ".db"];
-
-        var unexpectedLiterals = SourceStringLiterals.Extract(admissionSource)
-            .Where(static literal => !literal.IsExceptionArgument)
-            .Select(static literal => literal.Text)
-            .Where(text => !defaultPathSegments.Contains(text, StringComparer.Ordinal))
-            .ToArray();
-
-        Assert.Empty(unexpectedLiterals);
-    }
-
-    /// <summary>
-    ///     Verifies the literal scanner the admission guard depends on, so that guard cannot pass because the scanner
-    ///     stopped seeing literals.
-    /// </summary>
-    [Fact]
-    public void SourceStringLiterals_MixedSource_FindsEveryLiteralOutsideComments()
-    {
-        const string source =
-            "// \"in a line comment\"\n" +
-            "/* \"in a block comment\" */\n" +
-            "private const string Folder = \"Databases\";\n" +
-            "var quote = '\"';\n" +
-            "var path = $\"{Table(\"inner\")}.db\";\n" +
-            "var verbatim = @\"C:\\Games \"\"quoted\"\"\";\n" +
-            "var refusal = \"No plugins selected\";\n" +
-            "throw new ArgumentException(\"Bad directory.\", nameof(path));\n";
-
-        var literals = SourceStringLiterals.Extract(source);
-
-        Assert.Equal(
-            [
-                ("Databases", false),
-                ("inner", false),
-                (".db", false),
-                (@"C:\Games ""quoted""", false),
-                ("No plugins selected", false),
-                ("Bad directory.", true)
-            ],
-            literals.Select(static literal => (literal.Text, literal.IsExceptionArgument)));
-    }
-
-    /// <summary>
-    ///     Verifies that the dry-run wording a substantive plan replaced has not come back anywhere in Core.
-    /// </summary>
-    /// <remarks>
-    ///     Issue #67, under parent #61. A dry run used to echo the names the user had just selected — "Would process X"
-    ///     — which told them nothing they had not typed. It now reports would-ingest and would-skip per Plugin, and a
-    ///     text dry run reports the file's presence and size. Like the guards above this pins the retired sentence by
-    ///     name; the wording that replaced it is pinned by <c>ProcessingRunPresentationTests</c> instead.
-    /// </remarks>
-    [Fact]
-    public void CoreSources_AfterTheSubstantiveDryRun_DoNotContainTheRetiredPlanWording()
-    {
-        var retiredPlanWording = string.Concat("Would ", "process");
-        var retiredPlanWordingOwners = Directory
-            .EnumerateFiles(GetCoreProjectDirectory(), "*.cs", SearchOption.AllDirectories)
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains(retiredPlanWording, StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(FindRepositoryRoot(), path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Empty(retiredPlanWordingOwners);
-    }
-
-    /// <summary>
-    ///     Verifies the retired ignore list has not come back anywhere in Core, so no record can again be dropped
-    ///     uncounted by matching its failure's message text (ADR-0016 rule 5).
-    /// </summary>
-    /// <remarks>
-    ///     Issue #139, under spec #127. The name used to sit in the Plugin Ingestion seam's behind-the-seam list, which
-    ///     only kept it out of two files; this pins its deletion across every Core source.
-    /// </remarks>
-    [Fact]
-    public void CoreSources_AfterRecordIssuesAreAlwaysCounted_DoNotContainTheRetiredIgnoreList()
-    {
-        const string retiredIgnoreListName = "IgnorableErrorPatterns";
-        var retiredIgnoreListOwners = Directory
-            .EnumerateFiles(GetCoreProjectDirectory(), "*.cs", SearchOption.AllDirectories)
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains(retiredIgnoreListName, StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(FindRepositoryRoot(), path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Empty(retiredIgnoreListOwners);
-    }
-
-    /// <summary>
     ///     Verifies that the User Workflow reaches Game Installation resolution only through the Game Context it
     ///     composes: it keeps no reference to <c>GameInstallations</c> and calls none of its members (ADR-0011).
     /// </summary>
@@ -744,64 +454,6 @@ public class CoreProjectBoundaryTests
         {
             Assert.DoesNotContain(resolutionCall, userWorkflowSource, StringComparison.Ordinal);
         }
-    }
-
-    /// <summary>
-    ///     Verifies that <see cref="UserWorkflow.Dispose" /> detaches the Plugin List presentation adapter, then retires
-    ///     the Game Context, then retires Processing Run Control, which cancels the active Processing Run, then disposes
-    ///     the Plugin List, in that order (#98, #105), and that no teardown step reaches the executor (#104).
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         This is a source pin rather than a behavioural test because part of the order cannot be observed.
-    ///         Retiring the Game Context publishes nothing at the moment it runs and only stops later work, so whether
-    ///         the adapter detaches before or after it changes nothing a test could see. The two observable halves —
-    ///         adapter before cancellation, and Game Context before cancellation — are also covered behaviourally by
-    ///         the <c>Dispose_</c> tests in <c>UserWorkflowTests</c>; this pin holds the whole sequence in one place.
-    ///     </para>
-    ///     <para>
-    ///         The calls are searched for only inside the method's body, and each must appear there exactly once, so a
-    ///         duplicated or relocated call cannot satisfy the order by accident.
-    ///     </para>
-    ///     <para>
-    ///         Issue #104, under parent #102. The executor is stateless and no longer disposable, so the body may not
-    ///         mention the executor at all. Issue #105 moved the run's cancellation into Processing Run Control, which
-    ///         owns the executor, so the third step is now retiring that module.
-    ///     </para>
-    /// </remarks>
-    [Fact]
-    public void UserWorkflowDispose_TeardownOrder_RetiresPresentationGameContextProcessingRunControlThenPluginList()
-    {
-        var userWorkflowSource = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", "UserWorkflow.cs"));
-        const string disposeSignature = "public void Dispose()";
-        var disposeStart = userWorkflowSource.IndexOf(disposeSignature, StringComparison.Ordinal);
-        Assert.True(disposeStart >= 0, "UserWorkflow.Dispose was not found in the source.");
-        Assert.Equal(disposeStart, userWorkflowSource.LastIndexOf(disposeSignature, StringComparison.Ordinal));
-        // A member body closes on a brace indented one level, the class body's member indentation.
-        var disposeEnd = Regex.Match(userWorkflowSource[disposeStart..], @"\n    \}\r?\n");
-        Assert.True(disposeEnd.Success, "The end of UserWorkflow.Dispose was not found in the source.");
-        var disposeBody = userWorkflowSource.Substring(disposeStart, disposeEnd.Index);
-        string[] orderedSteps =
-        [
-            "RetireCollaborator(_pluginListPresentationAdapter.Dispose,",
-            "RetireCollaborator(_gameContext.Dispose,",
-            "RetireCollaborator(_processingRunControl.Dispose,",
-            "RetireCollaborator(_pluginList.Dispose,"
-        ];
-
-        Assert.DoesNotContain("_processingRunExecutor", disposeBody, StringComparison.Ordinal);
-
-        var stepPositions = orderedSteps
-            .Select(step =>
-            {
-                var position = disposeBody.IndexOf(step, StringComparison.Ordinal);
-                Assert.True(position >= 0, $"UserWorkflow.Dispose no longer calls {step}");
-                Assert.Equal(position, disposeBody.LastIndexOf(step, StringComparison.Ordinal));
-                return position;
-            })
-            .ToArray();
-
-        Assert.Equal(stepPositions.Order(), stepPositions);
     }
 
     /// <summary>
@@ -950,8 +602,8 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies the final selected-Plugin dependency direction: Processing Run owns the complete Store session,
-    ///     while Plugin Ingestion borrows only Plugin-write behavior and owns its read-side adapters.
+    ///     Verifies the selected-Plugin dependency direction: Processing Run owns the complete Store session, while
+    ///     Plugin Ingestion borrows only Plugin-write behavior and owns its read-side adapters.
     /// </summary>
     [Fact]
     public void CoreServices_SelectedPluginOwnership_KeepsAdaptersAndStoreLifecycleOnTheirOwningSides()
@@ -959,32 +611,17 @@ public class CoreProjectBoundaryTests
         var servicesDirectory = Path.Combine(GetCoreProjectDirectory(), "Services");
         var processingRunSource = File.ReadAllText(Path.Combine(servicesDirectory, "ProcessingRun.cs"));
         var pluginIngestionSource = File.ReadAllText(Path.Combine(servicesDirectory, "PluginIngestion.cs"));
+        var ingestionMethods = typeof(IPluginIngestion).GetMethods();
         var ingestionOperation = Assert.Single(
-            typeof(IPluginIngestion).GetMethods(),
+            ingestionMethods,
             method => method.Name == nameof(IPluginIngestion.IngestAsync));
         var planningOperation = Assert.Single(
-            typeof(IPluginIngestion).GetMethods(),
+            ingestionMethods,
             method => method.Name == nameof(IPluginIngestion.PlanAsync));
         var pluginWriterType = typeof(IPluginFormIdRecordWriter);
 
-        Assert.Contains("IPluginIngestion", processingRunSource, StringComparison.Ordinal);
-        Assert.Contains("IFormIdRecordStoreSession recordStore", processingRunSource, StringComparison.Ordinal);
-        Assert.Contains("IFormIdRecordStoreSessionOpener", processingRunSource, StringComparison.Ordinal);
-        Assert.Contains("OpenAsync(", processingRunSource, StringComparison.Ordinal);
-        Assert.Contains("OptimizeAsync(", processingRunSource, StringComparison.Ordinal);
-        Assert.Contains("DisposeAsync(", processingRunSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("IGameLoadOrders", processingRunSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("GameLoadOrders", processingRunSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("IPluginReader", processingRunSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("MutagenPluginReader", processingRunSource, StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            "GameInstallations.CanonicalizeDataDirectory",
-            processingRunSource,
-            StringComparison.Ordinal);
-
-        Assert.Contains("IGameLoadOrders", pluginIngestionSource, StringComparison.Ordinal);
-        Assert.Contains("PrepareSelectedPlugins", pluginIngestionSource, StringComparison.Ordinal);
-        Assert.Contains("IPluginReader", pluginIngestionSource, StringComparison.Ordinal);
+        Assert.All(ingestionMethods, method =>
+            Assert.Equal(typeof(PluginProcessingRunRequest), method.GetParameters()[0].ParameterType));
         Assert.Contains(
             ingestionOperation.GetParameters(),
             parameter => parameter.ParameterType == pluginWriterType);
@@ -994,6 +631,13 @@ public class CoreProjectBoundaryTests
         Assert.DoesNotContain(
             planningOperation.GetParameters(),
             parameter => parameter.ParameterType == typeof(IFormIdRecordStoreSession));
+
+        Assert.DoesNotContain("IGameLoadOrders", processingRunSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("GameLoadOrders", processingRunSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("IPluginReader", processingRunSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("MutagenPluginReader", processingRunSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("CanonicalizeDataDirectory", processingRunSource, StringComparison.Ordinal);
+
         Assert.DoesNotContain("BinaryReadParameters", pluginIngestionSource, StringComparison.Ordinal);
         Assert.DoesNotContain("File.Exists", pluginIngestionSource, StringComparison.Ordinal);
         Assert.DoesNotContain("FormIdRecordStore.OpenAsync", pluginIngestionSource, StringComparison.Ordinal);
@@ -1002,115 +646,57 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies Plugin Ingestion and its contracts reference no Mutagen namespace or type, nor any read-side rule
-    ///     that lives behind the seam, because Plugin Ingestion reads Plugins only through <see cref="IPluginReader" />,
-    ///     which keeps Mutagen record types, Mutagen exceptions, and the Unresolvable Master classification behind it
-    ///     (ADR-0006, ADR-0015).
+    ///     Verifies that only the five designated Core adapter files may reference Mutagen sub-namespaces beyond
+    ///     <c>Mutagen.Bethesda</c> (<c>GameRelease</c>) or <c>Loqui</c> (ADR-0015, ADR-0017).
     /// </summary>
-    /// <param name="sourceFileName">A Plugin Ingestion source file.</param>
-    /// <remarks>
-    ///     <para>
-    ///         Spec #129. Raw text is searched, so a comment naming a forbidden type fails this too: Plugin Ingestion
-    ///         has no reason to know them at all once the Plugin reader owns every classification. This subsumes
-    ///         issue #132's narrower pin on the two master-resolution exceptions, which are both on the list below.
-    ///     </para>
-    ///     <para>
-    ///         Two references are deliberately allowed. The production constructors compose
-    ///         <see cref="MutagenPluginReader" />, which is an application type, so the namespace check matches only a
-    ///         qualified <c>Mutagen.</c> segment rather than the word. <c>GameRelease</c> passes through on the request
-    ///         to Game Load Orders without Plugin Ingestion naming its type, so it is not on the list.
-    ///     </para>
-    /// </remarks>
+    [Fact]
+    public void CoreSources_MutagenSubNamespacesAndLoqui_AreRestrictedToAdapterAllowlist()
+    {
+        var coreProjectDirectory = GetCoreProjectDirectory();
+        string[] allowedFiles =
+        [
+            Path.Combine("Services", "EntryExtraction.cs"),
+            Path.Combine("Services", "GameInstallationProbe.cs"),
+            Path.Combine("Services", "GameLoadOrderEnvironment.cs"),
+            Path.Combine("Services", "MutagenPluginReader.cs"),
+            Path.Combine("Services", "SupportedGameReleases.cs")
+        ];
+
+        var matchingFiles = Directory
+            .EnumerateFiles(coreProjectDirectory, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !IsBuildOutput(path))
+            .Where(path => Regex.IsMatch(
+                File.ReadAllText(path),
+                @"\bMutagen\.Bethesda\.\w+|\bMutagen\.(?!Bethesda\b)\w+|\bLoqui\b",
+                RegexOptions.CultureInvariant))
+            .Select(path => Path.GetRelativePath(coreProjectDirectory, path))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(allowedFiles, matchingFiles);
+    }
+
+    /// <summary>
+    ///     Verifies that Plugin Ingestion, its contracts, and the Plugin reader contract do not reference the
+    ///     application's read-side helpers that live behind <see cref="IPluginReader" /> (ADR-0015, ADR-0017).
+    /// </summary>
+    /// <param name="sourceFileName">A Plugin Ingestion or Plugin reader contract source file.</param>
     [Theory]
     [InlineData("PluginIngestion.cs")]
     [InlineData("PluginIngestionContracts.cs")]
-    public void PluginIngestionSources_PluginReadSeam_ReferenceNoMutagenNamespaceOrType(string sourceFileName)
+    [InlineData("IPluginReader.cs")]
+    public void PluginReadSeamSources_BehindTheSeamHelpers_AreNotReferenced(string sourceFileName)
     {
         var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", sourceFileName));
 
-        AssertReferencesNoMutagenNamespaceOrTypeBehindTheSeam(source);
-    }
-
-    /// <summary>
-    ///     Verifies the Plugin read seam's own contract file references no Mutagen namespace or type, nor any read-side
-    ///     rule that lives behind it, so the seam Plugin Ingestion reads through cannot leak what it hides (ADR-0015).
-    /// </summary>
-    /// <remarks>
-    ///     Spec #129. The contract is checked with the same list as Plugin Ingestion's sources: Plugin Ingestion is
-    ///     written against this contract, so a Mutagen name here is the first step of a leak into it.
-    /// </remarks>
-    [Fact]
-    public void PluginReaderContractSource_PluginReadSeam_ReferencesNoMutagenNamespaceOrType()
-    {
-        var source = File.ReadAllText(Path.Combine(GetCoreProjectDirectory(), "Services", "IPluginReader.cs"));
-
-        AssertReferencesNoMutagenNamespaceOrTypeBehindTheSeam(source);
-    }
-
-    /// <summary>
-    ///     Asserts that raw source text names no qualified Mutagen namespace, no Mutagen type, and no application
-    ///     read-side rule that lives behind the Plugin read seam.
-    /// </summary>
-    /// <param name="source">The raw C# source text, comments included.</param>
-    private static void AssertReferencesNoMutagenNamespaceOrTypeBehindTheSeam(string source)
-    {
-        // Mutagen's record, read-parameter, key, and exception types (the enrichment wrappers and Plugin-data families
-        // the fault-scope classification names among them, ADR-0016), then the application's own read-side rules
-        // that live behind the seam with them: Entry Extraction and the nested-cancellation unwrap.
-        string[] behindTheSeamNames =
-        [
-            "IModGetter",
-            "IModDisposeGetter",
-            "IMajorRecordGetter",
-            "BinaryReadParameters",
-            "ModKey",
-            "FormKey",
-            "RecordException",
-            "SubrecordException",
-            "ModGroupsMalformedException",
-            "RecordCollisionException",
-            "MalformedDataException",
-            "MissingModException",
-            "MissingModMappingException",
-            "EntryExtraction",
-            "NestedCancellation"
-        ];
-
-        Assert.DoesNotMatch(@"\bMutagen\.[A-Z]", source);
-        Assert.All(
-            behindTheSeamNames,
-            typeName => Assert.DoesNotMatch($@"\b{Regex.Escape(typeName)}\b", source));
-    }
-
-    /// <summary>
-    ///     Verifies the text-row writer role and its row type are declared with FormID Text Ingestion's contracts, which
-    ///     own them, and not with the Store that implements the role (ADR-0001, 2026-10-18).
-    /// </summary>
-    [Fact]
-    public void CoreServices_TextRowWriterRole_IsDeclaredWithFormIdTextIngestionContractsNotTheStore()
-    {
-        var servicesDirectory = Path.Combine(GetCoreProjectDirectory(), "Services");
-        var contractsSource =
-            File.ReadAllText(Path.Combine(servicesDirectory, "FormIdTextIngestionContracts.cs"));
-        string[] storeSources =
-        [
-            File.ReadAllText(Path.Combine(servicesDirectory, "FormIdRecordStore.cs")),
-            File.ReadAllText(Path.Combine(servicesDirectory, "FormIdRecordStoreSession.cs"))
-        ];
-
-        Assert.Contains("internal interface IFormIdTextRowWriter", contractsSource, StringComparison.Ordinal);
-        Assert.Contains("internal readonly record struct FormIdTextRow(", contractsSource, StringComparison.Ordinal);
-        Assert.All(storeSources, source =>
-        {
-            Assert.DoesNotContain("interface IFormIdTextRowWriter", source, StringComparison.Ordinal);
-            Assert.DoesNotContain("record struct FormIdTextRow(", source, StringComparison.Ordinal);
-        });
+        Assert.DoesNotMatch(@"\bEntryExtraction\b", source);
+        Assert.DoesNotMatch(@"\bNestedCancellation\b", source);
     }
 
     /// <summary>
     ///     Verifies FormID Text Ingestion has one implementation, constructed only by the User Workflow's production
-    ///     composition and the executor's test-only parameterless constructor, and that the Processing Run no longer
-    ///     reads FormID text files itself (issue #110, ADR-0001 2026-10-18).
+    ///     composition and the executor's test-only parameterless constructor, and that the Processing Run does not
+    ///     read FormID text files itself (ADR-0001).
     /// </summary>
     [Fact]
     public void CoreServices_FormIdTextIngestion_IsComposedByUserWorkflowAndOwnsTextFileReading()
@@ -1141,28 +727,19 @@ public class CoreProjectBoundaryTests
         Assert.Equal(
             [Path.Combine("Services", "ProcessingRun.cs"), Path.Combine("Services", "UserWorkflow.cs")],
             constructingSources);
-        Assert.Contains("IFormIdTextIngestion", processingRunSource, StringComparison.Ordinal);
         Assert.All(
-            ["FileInfo", "FileStream", "StreamReader", "ImportFormIdTextFileAsync", "FormIdStoreProgress"],
+            ["FileInfo", "FileStream", "StreamReader"],
             fileReadingMember =>
                 Assert.DoesNotContain(fileReadingMember, processingRunSource, StringComparison.Ordinal));
     }
 
     /// <summary>
-    ///     Verifies the FormID Record Store's FormID text import is retired with no forwarding shim: no import operation
-    ///     on the Store or its run-scoped session, no Store progress hierarchy, no Store line parser or text progress
-    ///     interval, and no FormID text file reading in the Store's sources (issue #111, ADR-0001 2026-10-18).
+    ///     Verifies that FormID text file reading stays outside the FormID Record Store's sources: FormID Text
+    ///     Ingestion reads the file and hands rows to the Store (ADR-0001).
     /// </summary>
-    /// <remarks>
-    ///     The retired members are looked up by name because their types no longer exist to be named in code. FormID
-    ///     Text Ingestion is now the only reader of a FormID text file; the Store persists the rows it is handed.
-    /// </remarks>
     [Fact]
-    public void FormIdRecordStore_AfterFormIdTextIngestion_HasNoTextImportProgressOrLineParser()
+    public void FormIdRecordStore_FileReading_RemainsOutsideStoreSources()
     {
-        const BindingFlags allMembers = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public |
-                                        BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        var coreTypeNames = typeof(FormIdRecordStore).Assembly.GetTypes().Select(type => type.Name).ToHashSet();
         var servicesDirectory = Path.Combine(GetCoreProjectDirectory(), "Services");
         string[] storeSources =
         [
@@ -1170,15 +747,6 @@ public class CoreProjectBoundaryTests
             File.ReadAllText(Path.Combine(servicesDirectory, "FormIdRecordStoreSession.cs"))
         ];
 
-        Assert.All(
-            ["FormIdStoreProgress", "FormIdStoreCounterUpdate", "FormIdStorePluginFirstEncountered"],
-            retiredType => Assert.DoesNotContain(retiredType, coreTypeNames));
-        Assert.All(
-            [typeof(FormIdRecordStore), typeof(IFormIdRecordStoreSession)],
-            storeType => Assert.Empty(storeType.GetMember("ImportFormIdTextFileAsync", allMembers)));
-        Assert.All(
-            ["TextProgressInterval", "TryParseFormIdTextLine"],
-            retiredMember => Assert.Empty(typeof(FormIdRecordStore).GetMember(retiredMember, allMembers)));
         Assert.All(storeSources, source =>
             Assert.All(
                 ["FileInfo", "FileStream", "StreamReader"],
@@ -1186,10 +754,10 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies the Core assembly exposes only the aggregate implementation and no retired one-Plugin transport.
+    ///     Verifies the Core assembly exposes only the single aggregate Plugin Ingestion implementation.
     /// </summary>
     [Fact]
-    public void CoreAssembly_PluginIngestionContract_HasOneProductionImplementationAndNoRetiredProtocol()
+    public void CoreAssembly_PluginIngestionContract_HasOneProductionImplementation()
     {
         var coreAssembly = typeof(PluginIngestion).Assembly;
         var contractType = typeof(IPluginIngestion);
@@ -1199,79 +767,18 @@ public class CoreProjectBoundaryTests
             .ToArray();
 
         Assert.Equal([typeof(PluginIngestion)], implementations);
-
-        var serviceNamespace = typeof(PluginIngestion).Namespace;
-        var retiredTypeNames = new[]
-        {
-            string.Concat("PluginIngestion", "Request"),
-            string.Concat("PluginIngestion", "Result"),
-            string.Concat("PluginIngestion", "ResultKind")
-        };
-
-        Assert.All(retiredTypeNames, typeName =>
-            Assert.Null(coreAssembly.GetType($"{serviceNamespace}.{typeName}")));
     }
 
     /// <summary>
-    ///     Prevents a second selected-Plugin authority or standalone capture module from returning.
-    /// </summary>
-    [Theory]
-    [InlineData("SelectedPluginIngestionRequest")]
-    [InlineData("PluginSelectionSnapshot")]
-    public void CoreAssembly_SelectedPluginAuthority_ContainsNoRetiredType(string retiredTypeName)
-    {
-        Assert.DoesNotContain(typeof(PluginProcessingRunRequest).Assembly.GetTypes(),
-            type => type.Name == retiredTypeName);
-    }
-
-    /// <summary>
-    ///     Keeps both ingestion operations on the public request and prevents the retired executor mapper returning.
+    ///     Verifies <see cref="MainWindowViewModel.Plugins" /> is exposed only as a read-only projection and no public
+    ///     method accepts a mutable plugin collection.
     /// </summary>
     [Fact]
-    public void ProcessingRunExecutor_SelectedPluginAuthority_HasNoRequestMapper()
+    public void MainWindowViewModel_PluginsContract_ExposesOnlyReadOnlyCollection()
     {
-        Assert.All(typeof(IPluginIngestion).GetMethods(), method =>
-            Assert.Equal(typeof(PluginProcessingRunRequest), method.GetParameters()[0].ParameterType));
-        Assert.DoesNotContain(typeof(ProcessingRunExecutor).GetMethods(
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic),
-            method => method.Name == "CreateIngestionRequest");
-    }
-
-    /// <summary>
-    ///     Verifies production exposes one authoritative Plugin List path and only a read-only presentation projection.
-    /// </summary>
-    [Fact]
-    public void CoreAssembly_PluginListOwnership_HasNoRetiredMutableCollectionProtocol()
-    {
-        var coreAssembly = typeof(PluginList).Assembly;
-        var serviceNamespace = typeof(PluginList).Namespace;
-        var retiredTypeNames = new[]
-        {
-            string.Concat("PluginList", "Manager"),
-            string.Concat("PluginList", "Refresh"),
-            string.Concat("IPluginList", "Refresh"),
-            string.Concat("PluginListRefresh", "Request"),
-            string.Concat("PluginListRefresh", "Status"),
-            string.Concat("PluginListRefresh", "Progress"),
-            string.Concat("PluginListRefresh", "Result"),
-            string.Concat("PluginList", "Activity"),
-            string.Concat("PluginListNoSource", "Activity"),
-            string.Concat("PluginListRefreshing", "Activity"),
-            string.Concat("PluginListReady", "Activity"),
-            string.Concat("PluginListFailed", "Activity"),
-            string.Concat("PluginListCancelled", "Activity"),
-            string.Concat("PluginListFaulted", "Activity")
-        };
-
-        Assert.All(retiredTypeNames, typeName =>
-            Assert.Null(coreAssembly.GetType($"{serviceNamespace}.{typeName}")));
-
         var pluginsProperty = typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.Plugins));
         Assert.NotNull(pluginsProperty);
         Assert.Equal(typeof(ReadOnlyObservableCollection<PluginListItem>), pluginsProperty.PropertyType);
-        Assert.Null(typeof(MainWindowViewModel).GetMethod(
-            string.Concat("GetSelected", "Plugins"),
-            BindingFlags.Instance | BindingFlags.Public));
 
         var publicMethodsWithMutablePluginCollections = typeof(MainWindowViewModel)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)

@@ -91,4 +91,8 @@ the sink over the ViewModel as a private nested adapter" and ADR-0013's "a priva
 - AGENTS.md describes each sink as having "a sink adapter that `UserWorkflow` composes", not "a sink that `UserWorkflow`
   implements".
 - WinUI keeps its `InternalsVisibleTo` access to Core (ADR-0013).
+
+  > *Note (2026-12-04):* Superseded by ADR-0017, which removes WinUI's `InternalsVisibleTo` access and routes the
+  > shell's unexpected-error catches through `UserWorkflow.ReportUnexpectedError(Exception)` while keeping
+  > `MainWindowViewModel.AddMessage` and `MessageList` `internal`.
 - This ADR records the decision ahead of the change.

@@ -73,15 +73,15 @@ public sealed class ProcessingRunContractTests
     }
 
     /// <summary>
-    ///     Verifies that nothing outside Core can build a selected-Plugin request or reach its Plugin List Source:
-    ///     Processing Run Admission is the only builder, from the source it matched (ADR-0010). The whole type is
-    ///     internal, like every Processing Run Outcome case, while the request base stays public for the executor.
+    ///     Verifies that neither the request base nor its concrete request types are visible outside Core (ADR-0010,
+    ///     ADR-0017): Processing Run Admission is the only builder, and Core's public surface is the shell seam.
     /// </summary>
     [Fact]
-    public void PluginProcessingRunRequest_OutsideCore_IsNotVisible()
+    public void ProcessingRunRequests_OutsideCore_AreNotVisible()
     {
         Assert.False(typeof(PluginProcessingRunRequest).IsVisible);
-        Assert.True(typeof(ProcessingRunRequest).IsVisible);
+        Assert.False(typeof(FormIdTextProcessingRunRequest).IsVisible);
+        Assert.False(typeof(ProcessingRunRequest).IsVisible);
     }
 
     /// <summary>

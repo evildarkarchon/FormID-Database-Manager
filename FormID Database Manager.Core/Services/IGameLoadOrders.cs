@@ -6,7 +6,7 @@ namespace FormID_Database_Manager.Services;
 /// <summary>
 ///     Provides role-oriented Game Load Order discovery and selected-Plugin read preparation.
 /// </summary>
-public interface IGameLoadOrders
+internal interface IGameLoadOrders
 {
     /// <summary>
     ///     Discovers available Plugins in Game Load Order order without blocking the caller's thread.
@@ -42,45 +42,45 @@ public interface IGameLoadOrders
 /// </summary>
 /// <param name="ScannedCount">The number of ordered listings inspected.</param>
 /// <param name="TotalCount">The total number of ordered listings.</param>
-public readonly record struct GameLoadOrderDiscoveryProgress(int ScannedCount, int TotalCount);
+internal readonly record struct GameLoadOrderDiscoveryProgress(int ScannedCount, int TotalCount);
 
 /// <summary>
 ///     Describes how available-Plugin discovery ended normally.
 /// </summary>
-public abstract record AvailablePluginsDiscoveryResult;
+internal abstract record AvailablePluginsDiscoveryResult;
 
 /// <summary>
 ///     Carries the available Plugin names in Game Load Order order.
 /// </summary>
 /// <param name="PluginNames">The immutable ordered available Plugin names.</param>
-public sealed record AvailablePluginsDiscovered(ImmutableArray<string> PluginNames)
+internal sealed record AvailablePluginsDiscovered(ImmutableArray<string> PluginNames)
     : AvailablePluginsDiscoveryResult;
 
 /// <summary>
 ///     Carries an expected local-access failure from Game Load Order discovery.
 /// </summary>
 /// <param name="ErrorMessage">The UI-neutral external failure detail.</param>
-public sealed record GameLoadOrderLocalAccessFailure(string ErrorMessage)
+internal sealed record GameLoadOrderLocalAccessFailure(string ErrorMessage)
     : AvailablePluginsDiscoveryResult;
 
 /// <summary>
 ///     One immutable selected-Plugin preparation result, preserving the caller's Plugin-name casing.
 /// </summary>
 /// <param name="PluginName">The selected Plugin name exactly as supplied by the caller.</param>
-public abstract record PreparedSelectedPlugin(string PluginName);
+internal abstract record PreparedSelectedPlugin(string PluginName);
 
 /// <summary>
 ///     A selected Plugin that is not a member of the Game Load Order.
 /// </summary>
 /// <param name="PluginName">The selected Plugin name exactly as supplied by the caller.</param>
-public sealed record SelectedPluginNotListed(string PluginName) : PreparedSelectedPlugin(PluginName);
+internal sealed record SelectedPluginNotListed(string PluginName) : PreparedSelectedPlugin(PluginName);
 
 /// <summary>
 ///     A listed selected Plugin whose resolved file is unavailable.
 /// </summary>
 /// <param name="PluginName">The selected Plugin name exactly as supplied by the caller.</param>
 /// <param name="ResolvedPluginPath">The path whose availability was observed.</param>
-public sealed record SelectedPluginFileUnavailable(string PluginName, string ResolvedPluginPath)
+internal sealed record SelectedPluginFileUnavailable(string PluginName, string ResolvedPluginPath)
     : PreparedSelectedPlugin(PluginName);
 
 /// <summary>
@@ -89,7 +89,7 @@ public sealed record SelectedPluginFileUnavailable(string PluginName, string Res
 /// <param name="PluginName">The selected Plugin name exactly as supplied by the caller.</param>
 /// <param name="ResolvedPluginPath">The available Plugin path resolved from its Game Load Order listing.</param>
 /// <param name="ReadCapability">The opaque application-owned read capability shared by this preparation.</param>
-public sealed record SelectedPluginReady(
+internal sealed record SelectedPluginReady(
     string PluginName,
     string ResolvedPluginPath,
     PluginReadCapability ReadCapability) : PreparedSelectedPlugin(PluginName);
@@ -97,7 +97,7 @@ public sealed record SelectedPluginReady(
 /// <summary>
 ///     An opaque application-owned capability carrying prepared Plugin-read state between matched adapters.
 /// </summary>
-public sealed class PluginReadCapability
+internal sealed class PluginReadCapability
 {
     private readonly object _payload;
 

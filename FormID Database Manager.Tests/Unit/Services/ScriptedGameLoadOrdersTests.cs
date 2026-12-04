@@ -17,7 +17,7 @@ public sealed class ScriptedGameLoadOrdersTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("UserA.esp", "UserB.esp"));
         var source = CreateSource();
 
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         var ready = Assert.IsType<PluginListReadyState>(sut.Current);
@@ -33,10 +33,10 @@ public sealed class ScriptedGameLoadOrdersTests
             ScriptedDiscovery.Completes("Second.esp", "Third.esp")));
         var source = CreateSource();
 
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
         var first = EntryNames(sut.Current.Confirmed);
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         Assert.Equal(["First.esp"], first);
@@ -53,11 +53,11 @@ public sealed class ScriptedGameLoadOrdersTests
     {
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes("Only.esp")));
         var source = CreateSource();
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken));
+            sut.RefreshAsync(source, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public sealed class ScriptedGameLoadOrdersTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(held));
         var source = CreateSource();
 
-        var refresh = sut.RefreshAsync(source, AdvancedMode.Off,
+        var refresh = sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         var loading = Assert.IsType<PluginListRefreshingState>(sut.Current);
@@ -90,11 +90,11 @@ public sealed class ScriptedGameLoadOrdersTests
             ScriptedDiscovery.Completes("Kept.esp"),
             held));
         var source = CreateSource();
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
-        var refresh = sut.RefreshAsync(source, AdvancedMode.Off,
+        var refresh = sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         var refreshing = Assert.IsType<PluginListRefreshingState>(sut.Current);
@@ -119,10 +119,10 @@ public sealed class ScriptedGameLoadOrdersTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
             held,
             ScriptedDiscovery.Completes("Newer.esp")));
-        var olderRefresh = sut.RefreshAsync(CreateSource(), AdvancedMode.Off,
+        var olderRefresh = sut.RefreshAsync(CreateSource(),
             TestContext.Current.CancellationToken);
 
-        await sut.RefreshAsync(CreateSource(), AdvancedMode.Off,
+        await sut.RefreshAsync(CreateSource(),
             TestContext.Current.CancellationToken);
         await olderRefresh;
 
@@ -138,7 +138,7 @@ public sealed class ScriptedGameLoadOrdersTests
     {
         using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("User.esp"));
         Assert.IsType<PluginListNoSourceState>(sut.Current);
-        await sut.RefreshAsync(CreateSource(), AdvancedMode.Off,
+        await sut.RefreshAsync(CreateSource(),
             TestContext.Current.CancellationToken);
 
         sut.Invalidate();
@@ -154,7 +154,7 @@ public sealed class ScriptedGameLoadOrdersTests
             ScriptedDiscovery.Fails("plugins.txt could not be read.")));
         var source = CreateSource();
 
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
 
         var failed = Assert.IsType<PluginListFailedState>(sut.Current);
@@ -173,7 +173,7 @@ public sealed class ScriptedGameLoadOrdersTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Cancels()));
         using var callerCancellation = new CancellationTokenSource();
         var source = CreateSource();
-        var refresh = sut.RefreshAsync(source, AdvancedMode.Off,
+        var refresh = sut.RefreshAsync(source,
             callerCancellation.Token);
         Assert.IsType<PluginListRefreshingState>(sut.Current);
 
@@ -191,7 +191,7 @@ public sealed class ScriptedGameLoadOrdersTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Cancels()));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            sut.RefreshAsync(CreateSource(), AdvancedMode.Off, new CancellationToken(true)));
+            sut.RefreshAsync(CreateSource(), new CancellationToken(true)));
 
         Assert.IsType<PluginListCancelledState>(sut.Current);
     }
@@ -204,7 +204,7 @@ public sealed class ScriptedGameLoadOrdersTests
         var source = CreateSource();
 
         var thrown = await Assert.ThrowsAsync<IOException>(() =>
-            sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken));
+            sut.RefreshAsync(source, TestContext.Current.CancellationToken));
 
         Assert.Same(fault, thrown);
         var faulted = Assert.IsType<PluginListFaultedState>(sut.Current);
@@ -232,14 +232,14 @@ public sealed class ScriptedGameLoadOrdersTests
             ScriptedDiscovery.Completes("Retained.esp"),
             terminalStep));
         var source = CreateSource();
-        await sut.RefreshAsync(source, AdvancedMode.Off,
+        await sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
         try
         {
             // Cancelled is published only for caller cancellation, so that case refreshes with a cancelled token.
-            await sut.RefreshAsync(source, AdvancedMode.Off,
+            await sut.RefreshAsync(source,
                 new CancellationToken(terminalState == nameof(PluginListCancelledState)));
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException)

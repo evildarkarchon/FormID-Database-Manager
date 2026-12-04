@@ -52,3 +52,20 @@ hierarchy of coherent state variants carrying two explicit numeric revisions.**
   through a real Plugin List, since states are not constructible outside it.
 - Internal refactors of the Plugin List — how it computes the next state, retains same-source confirmation, or
   publishes a selection — are free to change provided this contract and its tests are unchanged.
+
+> *Amended 2026-12-03:* Advanced Mode is now a synchronous in-memory projection inside the Plugin List rather than an
+> async disk refresh through `RefreshAsync`.
+>
+> - **Retained unfiltered discovery.** The Plugin List retains the deduplicated, discovery-ordered unfiltered Plugin
+>   names for the current Plugin List Source with the exact lifetime of `Confirmed`, clearing them on `Invalidate()`,
+>   source change, or `Dispose()`. `RefreshAsync` takes only the Plugin List Source and a cancellation token, and
+>   projects using the latest Advanced Mode read atomically under the publication gate on completion.
+> - **Silent re-projection.** `SetAdvancedMode` never cancels or restarts an in-flight refresh. When a Confirmed Plugin
+>   List is present (in `Refreshing`, `Ready`, `Failed`, `Cancelled`, or `Faulted`), changing Advanced Mode projects
+>   from the retained unfiltered discovery, advances `StateRevision` and `MembershipVersion`, and preserves
+>   `ActivityRevision` and the current state variant, so presentation updates membership silently with no scanning
+>   Workflow Activity flash and no duplicate `"Loaded N ..."` Message List entry. When no confirmed list is present, the
+>   mode is stored for future completions without advancing `StateRevision`.
+> - **Drop-on-hide selection.** Turning Advanced Mode off drops any selected Base Game Plugins while preserving
+>   non-base Plugin selections in discovery order and casing, keeping `ConfirmedPluginList.SelectedPluginNames` the
+>   single truth for selection with no hidden selection state.

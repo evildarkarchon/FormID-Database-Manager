@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
@@ -46,14 +47,12 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(
                 GameRelease.SkyrimSE,
                 Path.Combine(Path.GetTempPath(), $"different-plugin-source-{Guid.NewGuid():N}")),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Empty(viewModel.Plugins);
@@ -71,6 +70,7 @@ public sealed class PluginListPresentationAdapterTests
     {
         var discovery = new OvertakingPluginListGameLoadOrders();
         using var pluginList = new PluginList(discovery);
+        pluginList.SetAdvancedMode(AdvancedMode.On);
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
@@ -78,14 +78,12 @@ public sealed class PluginListPresentationAdapterTests
 
         var olderRefresh = pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.On,
             TestContext.Current.CancellationToken);
         await discovery.OlderStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
         discovery.ReportOlderProgress(4, 8);
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.On,
             TestContext.Current.CancellationToken);
         discovery.CompleteOlder("Older.esp");
         await olderRefresh;
@@ -129,7 +127,6 @@ public sealed class PluginListPresentationAdapterTests
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Equal(postCountAfterDispose, dispatcher.PostCount);
@@ -151,7 +148,6 @@ public sealed class PluginListPresentationAdapterTests
         using var cancellation = new CancellationTokenSource();
         var refresh = pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             cancellation.Token);
         await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
         discovery.ReportProgress(1, 4);
@@ -180,7 +176,6 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         var refresh = pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
         discovery.ReportProgress(1, 4);
@@ -213,14 +208,12 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var membershipVersion = pluginList.Current.Confirmed!.MembershipVersion;
         pluginList.Apply(new PluginSelectionByNameIntent(membershipVersion, "Selected.esp", true));
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         var projected = Assert.Single(viewModel.Plugins);
@@ -251,12 +244,10 @@ public sealed class PluginListPresentationAdapterTests
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var firstFailure = pluginList.Current;
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var secondFailure = pluginList.Current;
 
@@ -289,7 +280,6 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var membershipVersion = pluginList.Current.Confirmed!.MembershipVersion;
         var projectedSecond = viewModel.Plugins[1];
@@ -319,7 +309,7 @@ public sealed class PluginListPresentationAdapterTests
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
-        await pluginList.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var firstVersion = pluginList.Current.Confirmed!.MembershipVersion;
 
         Assert.Equal(firstVersion, viewModel.ProjectedMembershipVersion);
@@ -328,7 +318,7 @@ public sealed class PluginListPresentationAdapterTests
 
         Assert.Equal(firstVersion, viewModel.ProjectedMembershipVersion);
 
-        await pluginList.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var secondVersion = pluginList.Current.Confirmed!.MembershipVersion;
 
         Assert.NotEqual(firstVersion, secondVersion);
@@ -338,7 +328,6 @@ public sealed class PluginListPresentationAdapterTests
             PluginListSource.Create(
                 GameRelease.SkyrimSE,
                 Path.Combine(Path.GetTempPath(), $"different-plugin-source-{Guid.NewGuid():N}")),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Null(pluginList.Current.Confirmed);
@@ -361,7 +350,6 @@ public sealed class PluginListPresentationAdapterTests
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(pluginList.Current.Confirmed);
@@ -385,10 +373,10 @@ public sealed class PluginListPresentationAdapterTests
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
-        await pluginList.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var firstVersion = Assert.IsType<ConfirmedPluginList>(pluginList.Current.Confirmed).MembershipVersion;
 
-        await pluginList.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         var second = Assert.IsType<ConfirmedPluginList>(pluginList.Current.Confirmed);
         Assert.Empty(second.Entries);
@@ -404,13 +392,13 @@ public sealed class PluginListPresentationAdapterTests
     {
         var discovery = new ControlledPluginListGameLoadOrders();
         using var pluginList = new PluginList(discovery);
+        pluginList.SetAdvancedMode(AdvancedMode.On);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
         var refresh = pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.On,
             TestContext.Current.CancellationToken);
 
         Assert.True(viewModel.IsProgressVisible);
@@ -457,11 +445,9 @@ public sealed class PluginListPresentationAdapterTests
 
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         await pluginList.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Empty(viewModel.Plugins);
@@ -476,6 +462,72 @@ public sealed class PluginListPresentationAdapterTests
         dispatcher.Drain();
         Assert.Single(viewModel.InformationMessages);
         Assert.Equal("Loaded 1 non-base game plugins", viewModel.InformationMessages[0]);
+    }
+
+    /// <summary>
+    ///     Verifies that toggling Advanced Mode updates displayed Plugin membership and selection silently, with no
+    ///     scanning Workflow Activity flicker and no duplicate "Loaded N ..." Information Message List entry (ADR-0009).
+    /// </summary>
+    [Fact]
+    public async Task Projection_AdvancedModeToggle_UpdatesMembershipSilentlyWithoutScanFlickerOrLoadedMessage()
+    {
+        var discovery = new SequencedPluginListGameLoadOrders(
+            PluginListGameLoadOrdersStub.Discovered(["Skyrim.esm", "User.esp"]));
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new SynchronousThreadDispatcher();
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        await pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        var initialVersion = pluginList.Current.Confirmed!.MembershipVersion;
+        pluginList.Apply(new PluginSelectionByNameIntent(initialVersion, "User.esp", true));
+        Assert.Single(viewModel.InformationMessages);
+        Assert.Equal("Loaded 1 non-base game plugins", viewModel.InformationMessages[0]);
+
+        var progressChanges = new List<string>();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(MainWindowViewModel.IsProgressVisible)
+                or nameof(MainWindowViewModel.ProgressStatus)
+                or nameof(MainWindowViewModel.ProgressValue))
+            {
+                progressChanges.Add(args.PropertyName);
+            }
+        };
+
+        pluginList.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.Equal(["Skyrim.esm", "User.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.False(viewModel.Plugins[0].IsSelected);
+        Assert.True(viewModel.Plugins[1].IsSelected);
+        Assert.Equal(pluginList.Current.Confirmed!.MembershipVersion, viewModel.ProjectedMembershipVersion);
+        Assert.NotEqual(initialVersion, viewModel.ProjectedMembershipVersion);
+        Assert.Empty(progressChanges);
+        Assert.Single(viewModel.InformationMessages);
+
+        pluginList.Apply(new PluginSelectionByNameIntent(
+            pluginList.Current.Confirmed!.MembershipVersion,
+            "Skyrim.esm",
+            true));
+        Assert.True(viewModel.Plugins[0].IsSelected);
+
+        pluginList.SetAdvancedMode(AdvancedMode.Off);
+
+        var onlyVisible = Assert.Single(viewModel.Plugins);
+        Assert.Equal("User.esp", onlyVisible.Name);
+        Assert.True(onlyVisible.IsSelected);
+        Assert.Equal(pluginList.Current.Confirmed!.MembershipVersion, viewModel.ProjectedMembershipVersion);
+        Assert.Empty(progressChanges);
+        Assert.Single(viewModel.InformationMessages);
+
+        pluginList.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.Equal(["Skyrim.esm", "User.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.False(viewModel.Plugins[0].IsSelected);
+        Assert.True(viewModel.Plugins[1].IsSelected);
+        Assert.Empty(progressChanges);
+        Assert.Single(viewModel.InformationMessages);
     }
 
     private sealed class SequencedPluginListGameLoadOrders(params AvailablePluginsDiscoveryResult[] results)

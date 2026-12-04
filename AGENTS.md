@@ -32,21 +32,33 @@ Use `FullyQualifiedName~TypeOrTestName` to focus a test run. The performance sui
 Tests under `FormID Database Manager.Tests/Unit/Architecture/` inspect source text and reflection. Review them before
 renaming Core members or changing project boundaries. In particular:
 
+- Core's `public` surface is the compiler-enforced Core-to-WinUI seam (ADR-0017). Core grants `InternalsVisibleTo`
+  only to `FormID Database Manager.Tests` (never WinUI), and its exact closed set of 7 `public` types (`UserWorkflow`,
+  `MainWindowViewModel`, `PluginListItem`, `IThreadDispatcher`, `IFileDialogService`, `FileDialogResult`, and
+  `FileDialogResultKind`) is pinned by reflection and `.csproj` inspection.
 - Core must remain independent of Avalonia and other desktop UI implementations.
 - `FormIdRecordStore.cs` is the only production source file that may reference `Microsoft.Data.Sqlite`.
 - `ProcessingRun` owns Store opening, optimization, and disposal; `PluginIngestion` owns load-order, Plugin reader, and
   Data-path adapters.
-- Plugin Ingestion reads Plugins only through `IPluginReader`. Mutagen record types, Mutagen exceptions, and the
-  Unresolvable Master classification stay behind it in `MutagenPluginReader`, and `PluginIngestion.cs` and
-  `PluginIngestionContracts.cs` reference no Mutagen namespace or type (ADR-0015).
+- Only 5 Core adapter files (`EntryExtraction.cs`, `GameInstallationProbe.cs`, `GameLoadOrderEnvironment.cs`,
+  `MutagenPluginReader.cs`, and `SupportedGameReleases.cs`) may reference Mutagen sub-namespaces beyond
+  `Mutagen.Bethesda` (`GameRelease`) or `Loqui` (ADR-0015, ADR-0017). Plugin Ingestion reads Plugins only through
+  `IPluginReader`, keeping Mutagen record types, Mutagen exceptions, `EntryExtraction`, `NestedCancellation`, and the
+  Unresolvable Master classification behind it in `MutagenPluginReader`.
 - `FormIdTextIngestion` owns reading, parsing, and counting a FormID text file, and the file's import progress. The
   Store persists only the rows it is handed through the text-row writer role (ADR-0001, ADR-0007).
-- `ProcessingRun.cs` and `ProcessingRunControl.cs` contain no user-facing wording. A run reports typed
-  `ProcessingRunProgress` and returns a typed `ProcessingRunOutcome`; `ProcessingRunPresentation` renders both, along
-  with refusals, failures, and the starting and cancellation-requested facts (ADR-0007, ADR-0012). The retired
-  sentences are pinned by name, and `"Would process"` must not reappear anywhere in Core.
+- A closed string-literal scanner enforces that the 8 non-Presentation workflow, run, and ingestion files
+  (`ProcessingRunControl.cs`, `GameContext.cs`, `ProcessingRun.cs`, `FormIdTextIngestion.cs`,
+  `ViewModelProcessingRunControlSink.cs`, `ViewModelGameContextSink.cs`, `ProcessingRunAdmission.cs`, and
+  `UserWorkflow.cs`) contain no unexpected non-exception string literals outside their explicit allowlists (ADR-0007,
+  ADR-0010, ADR-0012, ADR-0013, ADR-0017). A run reports typed `ProcessingRunProgress` and returns a typed
+  `ProcessingRunOutcome`; `ProcessingRunPresentation` renders both, along with refusals, failures, and the starting
+  and cancellation-requested facts, and `UnresolvableMasterException` is not caught in `UserWorkflow.cs`,
+  `ProcessingRunControl.cs`, or `ViewModelProcessingRunControlSink.cs`.
 - `UserWorkflow.Create` is the only production composition. The WinUI shell supplies the ViewModel, thread
-  dispatcher, and file dialog adapter and constructs no Core collaborator. `UserWorkflow` owns the
+  dispatcher, and file dialog adapter and constructs no Core collaborator. `UserWorkflow` exposes the complete shell
+  command set (including `SetAdvancedMode(bool)`) and `ReportUnexpectedError(Exception)`, keeping `MessageList` and
+  `MainWindowViewModel.AddMessage` `internal` (ADR-0014, ADR-0017). `UserWorkflow` owns the
   `PluginListPresentationAdapter`'s lifetime and detaches it first on dispose.
 - `GameContext` owns Game Context state, its transitions, and the Plugin List Source built from it. `UserWorkflow`
   constructs it and forwards Game Context intents to it. `GameContext.cs` contains no user-facing wording and names no
@@ -54,7 +66,7 @@ renaming Core members or changing project boundaries. In particular:
   `UserWorkflow` composes (ADR-0013, ADR-0014).
 - `ProcessingRunControl` is the single owner of whether a Processing Run is active (ADR-0012). `UserWorkflow` constructs
   it, and it owns the executor. It reads no Game Context, Plugin List, or ViewModel.
-- Projected `MainWindowViewModel` state is read-only to consumers, and retired APIs must not be reintroduced.
+- Projected `MainWindowViewModel` state, `Plugins`, and Message Lists are read-only to consumers (ADR-0014).
 
 ## Engineering conventions
 

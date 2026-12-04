@@ -115,29 +115,90 @@ public class UserWorkflowTests
     }
 
     /// <summary>
-    /// Verifies that the User Workflow forwards an Advanced Mode change to the Game Context it composed, which then
-    /// projects and refreshes the current source. What each transition does is covered by
-    /// <see cref="GameContextTests" />.
+    /// Verifies that the User Workflow forwards an Advanced Mode change synchronously to the Game Context it composed,
+    /// which projects and updates the Plugin List in memory without triggering another discovery refresh. What each
+    /// transition does is covered by <see cref="GameContextTests" />.
     /// </summary>
     [Fact]
-    public async Task SetAdvancedModeAsync_On_ForwardsToTheGameContext()
+    public async Task SetAdvancedMode_On_ForwardsToTheGameContextWithoutRediscovering()
     {
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
+        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "User.esp"];
         var sut = CreateSut();
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
 
-        await sut.SetAdvancedModeAsync(AdvancedMode.On);
+        sut.SetAdvancedMode(true);
 
         Assert.True(_viewModel.AdvancedMode);
-        Assert.Equal(
-            [
-                PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
-                PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)
-            ],
-            _refreshes);
-        Assert.Equal(
-            AdvancedMode.On,
-            Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).AdvancedMode);
+        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], _refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        Assert.Equal(AdvancedMode.On, confirmed.AdvancedMode);
+        Assert.Equal(["Skyrim.esm", "User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    /// Verifies that disabling Advanced Mode through the boolean shell command forwards <see cref="AdvancedMode.Off" />
+    /// to the Game Context and hides Base Game Plugins again without rediscovering.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_DisabledAfterEnabled_ForwardsOffToTheGameContextWithoutRediscovering()
+    {
+        _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
+        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "User.esp"];
+        var sut = CreateSut();
+        await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        sut.SetAdvancedMode(true);
+        Assert.True(_viewModel.AdvancedMode);
+        Assert.Equal(AdvancedMode.On, Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).AdvancedMode);
+
+        sut.SetAdvancedMode(false);
+
+        Assert.False(_viewModel.AdvancedMode);
+        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], _refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        Assert.Equal(AdvancedMode.Off, confirmed.AdvancedMode);
+        Assert.Equal(["User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    /// Verifies that reporting a null exception is rejected at the shell boundary.
+    /// </summary>
+    [Fact]
+    public void ReportUnexpectedError_NullException_ThrowsArgumentNullException()
+    {
+        var sut = CreateSut();
+
+        Assert.Throws<ArgumentNullException>(() => sut.ReportUnexpectedError(null!));
+    }
+
+    /// <summary>
+    /// Verifies that reporting an unexpected exception on a live workflow appends the formatted error to the error
+    /// Message List.
+    /// </summary>
+    [Fact]
+    public void ReportUnexpectedError_LiveWorkflow_AppendsMessageToErrorMessages()
+    {
+        var sut = CreateSut();
+
+        sut.ReportUnexpectedError(new InvalidOperationException("unexpected failure"));
+
+        Assert.Equal(["Unexpected error: unexpected failure"], _viewModel.ErrorMessages);
+    }
+
+    /// <summary>
+    /// Verifies that reporting an unexpected exception after disposal is a silent no-op so teardown races in
+    /// <c>async void</c> shell handlers cannot throw out of their <c>catch</c> blocks.
+    /// </summary>
+    [Fact]
+    public void ReportUnexpectedError_DisposedWorkflow_DoesNothing()
+    {
+        var sut = CreateSut();
+        sut.Dispose();
+
+        var exception = Record.Exception(() => sut.ReportUnexpectedError(new ObjectDisposedException("UserWorkflow")));
+
+        Assert.Null(exception);
+        Assert.Empty(_viewModel.ErrorMessages);
     }
 
     /// <summary>
@@ -261,15 +322,7 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_FormIdTextFile_UsesAuthoritativeReleaseBeforeQueuedProjection()
     {
-        var queuedActions = new Queue<Action>();
-        var dispatcher = new QueuedThreadDispatcher(
-            () => false,
-            action =>
-            {
-                queuedActions.Enqueue(action);
-                return true;
-            },
-            "Dispatcher rejected test work.");
+        var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher)
         {
             FormIdListPath = FormIdListPath
@@ -288,7 +341,7 @@ public class UserWorkflowTests
 
         await sut.SelectGameReleaseAsync(GameRelease.Fallout4);
         Assert.Null(viewModel.SelectedGame);
-        Assert.NotEmpty(queuedActions);
+        Assert.True(dispatcher.PendingCount > 0);
 
         await sut.ProcessFormIdsAsync();
 
@@ -335,7 +388,7 @@ public class UserWorkflowTests
         var refreshCompletion = new TaskCompletionSource<AvailablePluginsDiscoveryResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         _pluginListGameLoadOrders.Handler = (_, _) => refreshCompletion.Task;
-        var refresh = sut.SetAdvancedModeAsync(AdvancedMode.On);
+        var refresh = _pluginList.RefreshAsync(confirmed.Source, TestContext.Current.CancellationToken);
 
         await sut.ProcessFormIdsAsync();
         var run = Assert.IsType<PluginProcessingRunRequest>(Assert.Single(_processingRuns));
@@ -646,7 +699,6 @@ public class UserWorkflowTests
     /// </summary>
     /// <param name="refreshTrigger">The user input used to trigger the mid-run refresh.</param>
     [Theory]
-    [InlineData(RefreshTrigger.AdvancedMode)]
     [InlineData(RefreshTrigger.GameRelease)]
     [InlineData(RefreshTrigger.GameDirectory)]
     public async Task ProcessFormIdsAsync_PluginListRefreshDuringRun_KeepsTheRunOnTheProgressChannel(
@@ -691,14 +743,50 @@ public class UserWorkflowTests
     }
 
     /// <summary>
+    ///     Verifies that toggling Advanced Mode mid-run updates the displayed Plugin List synchronously without
+    ///     triggering a refresh or disturbing the run's progress channel.
+    /// </summary>
+    [Fact]
+    public async Task ProcessFormIdsAsync_AdvancedModeToggleDuringRun_KeepsTheRunOnTheProgressChannelWithoutRefreshing()
+    {
+        var sut = CreateSut();
+        _viewModel.DatabasePath = DatabasePath;
+        var confirmed = await ConfirmPluginListAsync(sut, ["Skyrim.esm", "User.esp"]);
+        sut.SetPluginSelection(confirmed.MembershipVersion, "User.esp", true);
+        var refreshesBeforeRun = _refreshes.Count;
+        var ingestingProgress = new IngestingPlugin("User.esp", 2, 5);
+        var ingesting = ProcessingRunPresentation.Render(
+            ingestingProgress,
+            ProcessingRunPresentation.RenderStarting().Value);
+        _processingRunExecutor.ProgressToReport.Add(ingestingProgress);
+        _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginRunPlan(new PluginIngestionPlan(
+            new PluginProcessingRunRequest(
+                PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
+                string.Empty,
+                ["User.esp"], UpdateMode.Append, dryRun: true),
+            [new PlannedPluginIngestion("User.esp")])));
+        var projectedStatuses = RecordProjectedStatuses();
+        var statusAfterToggle = string.Empty;
+        OnRunStatus(ingesting.Status, () =>
+        {
+            sut.SetAdvancedMode(true);
+            statusAfterToggle = _viewModel.ProgressStatus;
+        });
+
+        await sut.ProcessFormIdsAsync();
+
+        Assert.Equal(ingesting.Status, statusAfterToggle);
+        Assert.Equal(refreshesBeforeRun, _refreshes.Count);
+        Assert.Equal(["Skyrim.esm", "User.esp"], _viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.Equal([StartingStatus(), ingesting.Status, string.Empty], projectedStatuses);
+    }
+
+    /// <summary>
     ///     The user inputs that each start a Plugin List refresh, and stay live during a Processing Run because the
     ///     window disables nothing.
     /// </summary>
     public enum RefreshTrigger
     {
-        /// <summary>Toggling Advanced Mode.</summary>
-        AdvancedMode,
-
         /// <summary>Choosing a different GameRelease.</summary>
         GameRelease,
 
@@ -773,7 +861,6 @@ public class UserWorkflowTests
     {
         return refreshTrigger switch
         {
-            RefreshTrigger.AdvancedMode => sut.SetAdvancedModeAsync(AdvancedMode.On),
             RefreshTrigger.GameRelease => sut.SelectGameReleaseAsync(GameRelease.Fallout4),
             RefreshTrigger.GameDirectory => sut.BrowseGameDirectoryAsync(),
             _ => throw new ArgumentOutOfRangeException(nameof(refreshTrigger), refreshTrigger, "Unsupported trigger.")
@@ -1045,15 +1132,14 @@ public class UserWorkflowTests
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = CreateSut(viewModel, dispatcher);
-        _pluginListGameLoadOrders.PluginNames = ["First.esp"];
+        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "First.esp"];
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         dispatcher.Drain();
         var displayed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
         sut.SetPluginSelection(displayed.MembershipVersion, "First.esp", true);
         dispatcher.Drain();
-        _pluginListGameLoadOrders.PluginNames = ["First.esp", "Second.esp"];
-        await sut.SetAdvancedModeAsync(AdvancedMode.On);
+        sut.SetAdvancedMode(true);
         // The newer membership is confirmed, but the screen still shows the one the user is clicking against.
         var refreshed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
         Assert.NotEqual(displayed.MembershipVersion, refreshed.MembershipVersion);
@@ -1071,7 +1157,7 @@ public class UserWorkflowTests
         PressWholeListSelection(sut, selectAll);
 
         Assert.Equal(
-            selectAll ? ["First.esp", "Second.esp"] : [],
+            selectAll ? ["Skyrim.esm", "First.esp"] : [],
             Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).SelectedPluginNames);
     }
 

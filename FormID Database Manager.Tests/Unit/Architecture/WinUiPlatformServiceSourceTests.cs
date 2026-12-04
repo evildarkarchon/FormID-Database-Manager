@@ -25,9 +25,9 @@ public class WinUiPlatformServiceSourceTests
         Assert.Contains("public sealed class WinUiThreadDispatcher", dispatcherSource, StringComparison.Ordinal);
         Assert.Contains("IThreadDispatcher", dispatcherSource, StringComparison.Ordinal);
         Assert.Contains("DispatcherQueue", dispatcherSource, StringComparison.Ordinal);
-        Assert.Contains("HasThreadAccess", dispatcherSource, StringComparison.Ordinal);
-        Assert.Contains("TryEnqueue", dispatcherSource, StringComparison.Ordinal);
-        Assert.Contains("new QueuedThreadDispatcher", dispatcherSource, StringComparison.Ordinal);
+        Assert.Contains("_dispatcherQueue.HasThreadAccess", dispatcherSource, StringComparison.Ordinal);
+        Assert.Contains("_dispatcherQueue.TryEnqueue", dispatcherSource, StringComparison.Ordinal);
+        Assert.Contains("InvalidOperationException", dispatcherSource, StringComparison.Ordinal);
         Assert.Contains("\"The WinUI dispatcher rejected queued work. The window may be closing.\"", dispatcherSource,
             StringComparison.Ordinal);
 
@@ -46,7 +46,8 @@ public class WinUiPlatformServiceSourceTests
     }
 
     /// <summary>
-    /// Verifies that the WinUI main window no longer depends on Phase 3 platform-service placeholders.
+    /// Verifies that the WinUI main window composes its workflow through <c>UserWorkflow.Create</c> and routes
+    /// unexpected handler errors through <c>UserWorkflow.ReportUnexpectedError</c> (ADR-0017).
     /// </summary>
     [Fact]
     public void WinUiMainWindow_WiresPlatformServiceWorkflow()
@@ -56,69 +57,16 @@ public class WinUiPlatformServiceSourceTests
         var mainWindowXamlPath = Path.Combine(winUiDirectory, "MainWindow.xaml");
 
         var source = File.ReadAllText(mainWindowSourcePath);
-        Assert.DoesNotContain("PickerPendingMessage", source, StringComparison.Ordinal);
         Assert.Contains("WinUiThreadDispatcher", source, StringComparison.Ordinal);
         Assert.Contains("WinUiFileDialogService", source, StringComparison.Ordinal);
-        Assert.Contains("UserWorkflow", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("PluginListManager", source, StringComparison.Ordinal);
+        Assert.Contains("UserWorkflow.Create(", source, StringComparison.Ordinal);
+        Assert.Contains("_userWorkflow.ReportUnexpectedError(", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("ViewModel.AddMessage(", source, StringComparison.Ordinal);
         Assert.Contains("DirectoryComboBox_SelectionChanged", source, StringComparison.Ordinal);
 
         var xaml = File.ReadAllText(mainWindowXamlPath);
         Assert.Contains("AutomationProperties.AutomationId=\"DirectoryComboBox\"", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectionChanged=\"DirectoryComboBox_SelectionChanged\"", xaml, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    ///     Verifies the shell obtains its User Workflow from the production factory rather than constructing one, so
-    ///     composition cannot drift back into code-behind no test can construct.
-    /// </summary>
-    /// <remarks>
-    ///     The factory's own wiring is covered behaviourally by the User Workflow's factory smoke test; the Tests
-    ///     project cannot reference the WinUI assembly, so source text is the only guard on the shell's side. The shell
-    ///     legitimately names <c>UserWorkflow</c> for its field and the factory call, so only construction is pinned:
-    ///     an explicit <c>new UserWorkflow(</c>, and a target-typed <c>new(</c> into a <c>UserWorkflow</c> declaration
-    ///     or into the <c>_userWorkflow</c> field.
-    /// </remarks>
-    [Fact]
-    public void WinUiMainWindow_Composition_ObtainsUserWorkflowFromFactory()
-    {
-        var mainWindowSourcePath = Path.Combine(GetWinUiProjectDirectory(), "MainWindow.xaml.cs");
-        var source = File.ReadAllText(mainWindowSourcePath);
-
-        Assert.Contains("UserWorkflow.Create(", source, StringComparison.Ordinal);
-        Assert.DoesNotMatch(@"\bnew\s+UserWorkflow\s*\(", source);
-        Assert.DoesNotMatch(@"\bUserWorkflow\s+\w+\s*=\s*new\s*\(", source);
-        Assert.DoesNotMatch(@"\b_userWorkflow\s*=\s*new\s*\(", source);
-    }
-
-    /// <summary>
-    ///     Verifies the shell never names a Core collaborator that the User Workflow factory builds, so it can neither
-    ///     construct one — explicitly, through a target-typed <c>new()</c>, or through a static factory — nor hold one.
-    /// </summary>
-    /// <param name="coreTypeName">A Core collaborator the User Workflow factory builds and the shell must not.</param>
-    /// <remarks>
-    ///     The shell has no legitimate reason to mention any of these types, so any whole-word reference fails. The
-    ///     word boundaries are deliberate: the shell does use <c>PluginListItem</c> as a binding item type, and its
-    ///     prose comments say "Plugin List" with a space, and neither is a reference to the <c>PluginList</c> module.
-    /// </remarks>
-    [Theory]
-    [InlineData("PluginList")]
-    [InlineData("PluginListPresentationAdapter")]
-    [InlineData("GameLoadOrders")]
-    [InlineData("PluginIngestion")]
-    [InlineData("ProcessingRunExecutor")]
-    [InlineData("ProcessingRunControl")]
-    [InlineData("GameInstallations")]
-    [InlineData("GameContext")]
-    [InlineData("GameInstallationProbe")]
-    [InlineData("FormIdRecordStoreSessionOpener")]
-    [InlineData("MutagenPluginReader")]
-    public void WinUiMainWindow_Composition_ReferencesNoCoreCollaborator(string coreTypeName)
-    {
-        var mainWindowSourcePath = Path.Combine(GetWinUiProjectDirectory(), "MainWindow.xaml.cs");
-        var source = File.ReadAllText(mainWindowSourcePath);
-
-        Assert.DoesNotMatch($@"\b{coreTypeName}\b", source);
     }
 
     /// <summary>
@@ -189,13 +137,12 @@ public class WinUiPlatformServiceSourceTests
         Assert.Contains("_userWorkflow.SelectAllPlugins();", source, StringComparison.Ordinal);
         Assert.Contains("_userWorkflow.SelectNoPlugins();", source, StringComparison.Ordinal);
         Assert.Contains("_userWorkflow.SetPluginSelection(", source, StringComparison.Ordinal);
-        Assert.Contains("private async void AdvancedModeCheckBox_Click", source, StringComparison.Ordinal);
-        Assert.Contains("checkBox.IsChecked == true", source, StringComparison.Ordinal);
-        Assert.Contains("await _userWorkflow.SetAdvancedModeAsync(advancedMode);", source, StringComparison.Ordinal);
+        Assert.Contains("private void AdvancedModeCheckBox_Click", source, StringComparison.Ordinal);
+        Assert.Contains("_userWorkflow.SetAdvancedMode(checkBox.IsChecked == true);", source, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// Verifies that Phase 5 restores the WinUI processing workflow instead of the deferred placeholder.
+    /// Verifies that the WinUI main window wires processing clicks to the workflow and binds button text OneWay.
     /// </summary>
     [Fact]
     public void WinUiMainWindow_WiresProcessingWorkflow()
@@ -205,13 +152,6 @@ public class WinUiPlatformServiceSourceTests
         var mainWindowXamlPath = Path.Combine(winUiDirectory, "MainWindow.xaml");
 
         var source = File.ReadAllText(mainWindowSourcePath);
-        Assert.DoesNotContain("ProcessingPendingMessage", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("AddInformationMessageOnce", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("Processing remains disabled", source, StringComparison.Ordinal);
-        // Inverted by ADR-0005: the handler used to carry a RequiresUnreferencedCode obligation propagated up from
-        // Entry Extraction's reflective name lookup. That lookup is gone, so an annotation here would now describe
-        // reflection nothing in the processing path performs, and re-adding one should be a deliberate edit.
-        Assert.DoesNotContain("RequiresUnreferencedCode", source, StringComparison.Ordinal);
         Assert.Contains("await _userWorkflow.ProcessFormIdsAsync();", source, StringComparison.Ordinal);
         Assert.DoesNotContain("Directory.GetCurrentDirectory()", source, StringComparison.Ordinal);
         Assert.DoesNotContain("processButton.Content", source, StringComparison.Ordinal);
@@ -223,25 +163,17 @@ public class WinUiPlatformServiceSourceTests
     }
 
     /// <summary>
-    ///     Verifies the WinUI shell never resolves the default database root itself, nor decides a run from one:
-    ///     production composition in <c>UserWorkflow.Create</c> resolves the root once and injects it, and only
-    ///     Processing Run Admission computes a default database path from it.
+    ///     Verifies the WinUI shell never resolves the default database root itself: production composition in
+    ///     <c>UserWorkflow.Create</c> resolves the root once and injects it.
     /// </summary>
-    /// <param name="forbiddenText">Source text that would mean the shell is resolving or applying the root itself.</param>
-    /// <remarks>
-    ///     Every shell source file is scanned, not just the main window, because the shell can see Core internals and
-    ///     any of its files could otherwise grow a second reader of the user's profile location.
-    /// </remarks>
-    [Theory]
-    [InlineData("LocalApplicationData")]
-    [InlineData("ProcessingRunAdmission")]
-    public void WinUiShell_DefaultDatabaseRoot_IsNotResolvedByTheShell(string forbiddenText)
+    [Fact]
+    public void WinUiShell_DefaultDatabaseRoot_IsNotResolvedByTheShell()
     {
         var winUiDirectory = GetWinUiProjectDirectory();
 
         var offendingFiles = Directory.EnumerateFiles(winUiDirectory, "*.cs", SearchOption.AllDirectories)
             .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains(forbiddenText, StringComparison.Ordinal))
+            .Where(path => File.ReadAllText(path).Contains("LocalApplicationData", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(winUiDirectory, path))
             .ToArray();
 
@@ -275,8 +207,7 @@ public class WinUiPlatformServiceSourceTests
             StringComparison.Ordinal);
         Assert.Contains("await _userWorkflow.SelectDetectedDirectoryAsync(selectedDirectory);", source,
             StringComparison.Ordinal);
-        Assert.Contains("checkBox.IsChecked == true", source, StringComparison.Ordinal);
-        Assert.Contains("await _userWorkflow.SetAdvancedModeAsync(advancedMode);", source,
+        Assert.Contains("_userWorkflow.SetAdvancedMode(checkBox.IsChecked == true);", source,
             StringComparison.Ordinal);
 
         Assert.Contains("Text=\"{Binding DatabasePath, Mode=TwoWay}\"", xaml, StringComparison.Ordinal);

@@ -12,7 +12,7 @@ namespace FormID_Database_Manager.Services;
 ///     not about the Plugin: every spec-correct Plugin declares its game's main master first, so every selected Plugin
 ///     would fail identically. Reporting it as a Failed Plugin would name the wrong thing (ADR-0006, issue #52).
 /// </remarks>
-public sealed class UnresolvableMasterException : Exception
+internal sealed class UnresolvableMasterException : Exception
 {
     /// <summary>
     ///     Creates the run-level failure for one unresolvable master.
@@ -76,7 +76,7 @@ public sealed class UnresolvableMasterException : Exception
 ///     constructors only guard their invariants as programming errors. A violation throws an ordinary
 ///     <see cref="ArgumentException" /> whose message is diagnostic text, never a sentence the user reads.
 /// </remarks>
-public abstract record ProcessingRunRequest
+internal abstract record ProcessingRunRequest
 {
     /// <summary>
     ///     Captures the facts every Processing Run request shares.
@@ -130,7 +130,7 @@ public abstract record ProcessingRunRequest
 /// <remarks>
 ///     The type is internal, like every Processing Run Outcome case, because only Processing Run Admission builds a
 ///     selected-Plugin request, from the Plugin List Source it matched (ADR-0010): nothing outside Core can supply one
-///     or reach that Core-only source. The public executor still accepts it through <see cref="ProcessingRunRequest" />.
+///     or reach that Core-only source. The executor accepts it through <see cref="ProcessingRunRequest" />.
 /// </remarks>
 internal sealed record PluginProcessingRunRequest : ProcessingRunRequest
 {
@@ -218,7 +218,7 @@ internal sealed record PluginProcessingRunRequest : ProcessingRunRequest
 /// <summary>
 ///     Request for a Processing Run that imports a pipe-delimited FormID text file.
 /// </summary>
-public sealed record FormIdTextProcessingRunRequest : ProcessingRunRequest
+internal sealed record FormIdTextProcessingRunRequest : ProcessingRunRequest
 {
     /// <summary>
     ///     Creates a FormID text-file Processing Run request.
@@ -271,11 +271,11 @@ public sealed record FormIdTextProcessingRunRequest : ProcessingRunRequest
 ///         internal failures abort loudly instead of being reported as a tidy result.
 ///     </para>
 ///     <para>
-///         The base is public because the executor that returns it is; every case is internal because the reports the
-///         cases carry are. Derivation is closed to this assembly, exactly as it is for the request union.
+///         Both the base and every case are internal to Core (ADR-0017), and derivation is closed to this assembly,
+///         exactly as it is for the request union.
 ///     </para>
 /// </remarks>
-public abstract record ProcessingRunOutcome
+internal abstract record ProcessingRunOutcome
 {
     private protected ProcessingRunOutcome()
     {
@@ -352,12 +352,11 @@ internal sealed record FormIdTextRunPlan(string FormIdListPath, long? SizeInByte
 ///         before the user can read it (issue #60).
 ///     </para>
 ///     <para>
-///         The base is public because the executor that reports it is; every case is internal because only this
-///         assembly renders them. Derivation is closed to this assembly, exactly as it is for the request and outcome
-///         unions.
+///         Both the base and every case are internal to Core (ADR-0017), and derivation is closed to this assembly,
+///         exactly as it is for the request and outcome unions.
 ///     </para>
 /// </remarks>
-public abstract record ProcessingRunProgress
+internal abstract record ProcessingRunProgress
 {
     private protected ProcessingRunProgress()
     {

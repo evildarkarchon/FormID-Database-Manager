@@ -61,7 +61,7 @@ internal interface IFormIdTextRowWriter
 ///     The counts describe rows read, not rows the Store confirmed. The name predates FormID Text Ingestion and is
 ///     kept because ADR-0007 cites it.
 /// </remarks>
-public readonly record struct FormIdTextFileImportResult(int PluginCount, int RecordCount);
+internal readonly record struct FormIdTextFileImportResult(int PluginCount, int RecordCount);
 
 /// <summary>
 ///     Defines the complete FormID text-file phase used by a Processing Run: everything about reading one FormID text

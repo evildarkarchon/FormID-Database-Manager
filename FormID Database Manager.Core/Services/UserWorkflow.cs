@@ -250,7 +250,7 @@ public sealed class UserWorkflow : IDisposable
     /// <exception cref="ObjectDisposedException">The workflow-owned Plugin List has been disposed.</exception>
     /// <exception cref="AggregateException">A registered Plugin List refresh cancellation callback throws.</exception>
     /// <remarks>See <see cref="GameContext.SelectGameReleaseAsync" /> for the transition itself.</remarks>
-    internal Task SelectGameReleaseAsync(GameRelease? selectedGameRelease)
+    public Task SelectGameReleaseAsync(GameRelease? selectedGameRelease)
     {
         return _gameContext.SelectGameReleaseAsync(selectedGameRelease);
     }
@@ -264,26 +264,20 @@ public sealed class UserWorkflow : IDisposable
     /// <exception cref="ObjectDisposedException">The workflow-owned Plugin List has been disposed.</exception>
     /// <exception cref="AggregateException">A registered Plugin List refresh cancellation callback throws.</exception>
     /// <remarks>See <see cref="GameContext.SelectDetectedDirectoryAsync" /> for the transition itself.</remarks>
-    internal Task SelectDetectedDirectoryAsync(string? selectedDirectory)
+    public Task SelectDetectedDirectoryAsync(string? selectedDirectory)
     {
         return _gameContext.SelectDetectedDirectoryAsync(selectedDirectory);
     }
 
     /// <summary>
-    ///     Forwards an explicit Advanced Mode value to the Game Context.
+    ///     Forwards an explicit Advanced Mode setting synchronously to the Game Context.
     /// </summary>
-    /// <param name="advancedMode">The Advanced Mode value selected by the user.</param>
-    /// <returns>A task that completes after applicable Plugin List discovery finishes.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     The Advanced Mode or authoritative GameRelease is unsupported, or discovery returns an unsupported result.
-    /// </exception>
-    /// <exception cref="OperationCanceledException">Current Plugin discovery propagates an unexpected cancellation.</exception>
-    /// <exception cref="AggregateException">A registered Plugin List refresh cancellation callback throws.</exception>
+    /// <param name="isEnabled">Whether Base Game Plugins should be included in the Plugin List.</param>
     /// <exception cref="ObjectDisposedException">The workflow-owned Plugin List has been disposed.</exception>
-    /// <remarks>See <see cref="GameContext.SetAdvancedModeAsync" /> for the transition itself.</remarks>
-    internal Task SetAdvancedModeAsync(AdvancedMode advancedMode)
+    /// <remarks>See <see cref="GameContext.SetAdvancedMode" /> for the transition itself.</remarks>
+    public void SetAdvancedMode(bool isEnabled)
     {
-        return _gameContext.SetAdvancedModeAsync(advancedMode);
+        _gameContext.SetAdvancedMode(isEnabled ? AdvancedMode.On : AdvancedMode.Off);
     }
 
     /// <summary>
@@ -356,7 +350,7 @@ public sealed class UserWorkflow : IDisposable
     /// <param name="isSelected">The desired selection state reported by the checkbox.</param>
     /// <exception cref="ArgumentException"><paramref name="pluginName" /> is empty or whitespace.</exception>
     /// <exception cref="ObjectDisposedException">The workflow-owned Plugin List has been disposed.</exception>
-    internal void SetPluginSelection(long membershipVersion, string pluginName, bool isSelected)
+    public void SetPluginSelection(long membershipVersion, string pluginName, bool isSelected)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
         _pluginList.Apply(new PluginSelectionByNameIntent(membershipVersion, pluginName, isSelected));
@@ -394,6 +388,29 @@ public sealed class UserWorkflow : IDisposable
             _viewModel.DryRun);
 
         await _processingRunControl.PressAsync(inputs);
+    }
+
+    /// <summary>
+    ///     Records an unexpected shell-boundary exception on the error Message List.
+    /// </summary>
+    /// <param name="exception">The unexpected exception caught by a shell event handler.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="exception" /> is null.</exception>
+    /// <remarks>
+    ///     Silently ignores errors reported after disposal so a teardown race inside an <c>async void</c> shell event
+    ///     handler cannot throw out of its <c>catch</c> block and crash the process (ADR-0017).
+    /// </remarks>
+    public void ReportUnexpectedError(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        if (_disposed)
+        {
+            // An async void shell event handler can catch an ObjectDisposedException or teardown failure after the
+            // window closes; throwing here would escape the handler's catch block and crash the process.
+            return;
+        }
+
+        _viewModel.AddMessage(MessageList.Error, $"Unexpected error: {exception.Message}");
     }
 
     /// <summary>

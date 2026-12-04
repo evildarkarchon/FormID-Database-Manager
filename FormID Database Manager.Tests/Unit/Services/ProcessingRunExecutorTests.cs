@@ -35,14 +35,14 @@ public sealed class ProcessingRunExecutorTests : IDisposable
     private readonly List<string> _tempFiles = [];
 
     /// <summary>
-    ///     Verifies the public sealed executor contract and its internal composition seam.
+    ///     Verifies the internal sealed executor contract and its internal composition seam (ADR-0017).
     /// </summary>
     [Fact]
-    public void Type_IsPublicSealedAndImplementsExecutorInterface()
+    public void Type_IsInternalSealedAndImplementsExecutorInterface()
     {
         var executorType = typeof(ProcessingRunExecutor);
 
-        Assert.True(executorType.IsPublic);
+        Assert.True(executorType.IsNotPublic);
         Assert.True(executorType.IsSealed);
         Assert.Contains(typeof(IProcessingRunExecutor), executorType.GetInterfaces());
     }

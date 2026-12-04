@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text.RegularExpressions;
 using FormID_Database_Manager.Services;
 using Mutagen.Bethesda.Plugins.Binary.Parameters;
 using Mutagen.Bethesda.Plugins.Order;
@@ -55,35 +54,19 @@ public sealed class GameLoadOrdersArchitectureTests
     }
 
     /// <summary>
-    ///     Pins direct Plugin List and Plugin Ingestion use of the highest Game Load Orders seam and the complete
-    ///     absence of the retired forwarding discovery layer.
+    ///     Pins direct Plugin List and Plugin Ingestion use of the highest Game Load Orders seam.
     /// </summary>
     [Fact]
-    public void LiveCallers_GameLoadOrdersCutover_UseHighestSeamWithoutForwardingDiscoveryLayer()
+    public void LiveCallers_GameLoadOrdersSeam_UseRoleOperationsDirectly()
     {
         var servicesDirectory = Path.Combine(FindRepositoryRoot(), "FormID Database Manager.Core", "Services");
         var pluginListSource = File.ReadAllText(Path.Combine(servicesDirectory, "PluginList.cs"));
         var ingestionSource = File.ReadAllText(Path.Combine(servicesDirectory, "PluginIngestion.cs"));
-        var retiredTypeNames = new[]
-        {
-            string.Concat("IPluginList", "Discovery"),
-            string.Concat("PluginList", "Discovery", "Progress"),
-            string.Concat("PluginList", "Discovery", "Result"),
-            string.Concat("PluginList", "Discovery", "Completed"),
-            string.Concat("PluginList", "Discovery", "Failed")
-        };
 
         Assert.Contains("IGameLoadOrders", pluginListSource, StringComparison.Ordinal);
         Assert.Contains("DiscoverAvailablePluginsAsync", pluginListSource, StringComparison.Ordinal);
         Assert.Contains("IGameLoadOrders", ingestionSource, StringComparison.Ordinal);
         Assert.Contains("PrepareSelectedPlugins", ingestionSource, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(
-            servicesDirectory,
-            string.Concat("PluginList", "Discovery", ".cs"))));
-        Assert.All(
-            retiredTypeNames,
-            retiredTypeName => Assert.Null(typeof(IGameLoadOrders).Assembly.GetType(
-                $"{typeof(IGameLoadOrders).Namespace}.{retiredTypeName}")));
     }
 
     /// <summary>
@@ -155,51 +138,6 @@ public sealed class GameLoadOrdersArchitectureTests
 
         Assert.Contains(parameterLists, parameters => parameters.SequenceEqual([typeof(IGameLoadOrders)]));
         Assert.Equal([typeof(IGameLoadOrders), typeof(IPluginReader)], widest);
-    }
-
-    /// <summary>
-    ///     Prevents the retired provider, mixed snapshot, Boolean policy, and their test helpers from returning to
-    ///     active source while leaving historical ADR discussion intact.
-    /// </summary>
-    [Fact]
-    public void ActiveSources_FinalGameLoadOrdersArchitecture_ContainNoRetiredProtocols()
-    {
-        var repositoryRoot = FindRepositoryRoot();
-        var activeSourceDirectories = new[]
-        {
-            Path.Combine(repositoryRoot, "FormID Database Manager.Core"),
-            Path.Combine(repositoryRoot, "FormID Database Manager.WinUI"),
-            Path.Combine(repositoryRoot, "FormID Database Manager.TestUtilities"),
-            Path.Combine(repositoryRoot, "FormID Database Manager.Tests")
-        };
-        var retiredProtocolNames = new[]
-        {
-            string.Concat("IGameLoadOrder", "Provider"),
-            string.Concat("GameLoadOrder", "Provider"),
-            string.Concat("GameLoadOrder", "Snapshot"),
-            string.Concat("GameLoadOrder", "Snapshot", "Factory"),
-            string.Concat("StaticGameLoadOrder", "Provider"),
-            string.Concat("PreparedGameLoad", "Orders"),
-            string.Concat("Build", "Snapshot"),
-            string.Concat("IPluginList", "Discovery"),
-            string.Concat("PluginList", "Discovery", "Progress"),
-            string.Concat("PluginList", "Discovery", "Result"),
-            string.Concat("PluginList", "Discovery", "Completed"),
-            string.Concat("PluginList", "Discovery", "Failed")
-        };
-        var retiredReferences = activeSourceDirectories
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .Select(path => new { Path = path, Source = File.ReadAllText(path) })
-            .Where(file => retiredProtocolNames.Any(retiredName => Regex.IsMatch(
-                file.Source,
-                $@"\b{Regex.Escape(retiredName)}\b",
-                RegexOptions.CultureInvariant)))
-            .Select(file => Path.GetRelativePath(repositoryRoot, file.Path))
-            .Order(StringComparer.Ordinal)
-            .ToArray();
-
-        Assert.Empty(retiredReferences);
     }
 
     /// <summary>
@@ -296,18 +234,5 @@ public sealed class GameLoadOrdersArchitectureTests
         }
 
         throw new InvalidOperationException("Could not locate repository root from the test output directory.");
-    }
-
-    /// <summary>
-    ///     Identifies generated source under build-output directories so architecture scans cover authored code only.
-    /// </summary>
-    /// <param name="path">The candidate source path.</param>
-    /// <returns><see langword="true" /> when the path is under a bin or obj directory.</returns>
-    private static bool IsBuildOutput(string path)
-    {
-        return path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}",
-                   StringComparison.OrdinalIgnoreCase)
-               || path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
-                   StringComparison.OrdinalIgnoreCase);
     }
 }

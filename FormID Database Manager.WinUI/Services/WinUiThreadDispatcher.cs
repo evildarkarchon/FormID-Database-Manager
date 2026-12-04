@@ -8,7 +8,6 @@ namespace FormID_Database_Manager.WinUI.Services;
 /// </summary>
 public sealed class WinUiThreadDispatcher : IThreadDispatcher
 {
-    private readonly QueuedThreadDispatcher _dispatcher;
     private readonly DispatcherQueue _dispatcherQueue;
 
     /// <summary>
@@ -18,21 +17,23 @@ public sealed class WinUiThreadDispatcher : IThreadDispatcher
     public WinUiThreadDispatcher(DispatcherQueue dispatcherQueue)
     {
         _dispatcherQueue = dispatcherQueue ?? throw new ArgumentNullException(nameof(dispatcherQueue));
-        _dispatcher = new QueuedThreadDispatcher(
-            () => _dispatcherQueue.HasThreadAccess,
-            action => _dispatcherQueue.TryEnqueue(() => action()),
-            "The WinUI dispatcher rejected queued work. The window may be closing.");
     }
 
     /// <inheritdoc />
     public void Post(Action action)
     {
-        _dispatcher.Post(action);
+        ArgumentNullException.ThrowIfNull(action);
+
+        if (!_dispatcherQueue.TryEnqueue(() => action()))
+        {
+            // Fire-and-forget work cannot report through a Task, so fail immediately on queue rejection.
+            throw new InvalidOperationException("The WinUI dispatcher rejected queued work. The window may be closing.");
+        }
     }
 
     /// <inheritdoc />
     public bool CheckAccess()
     {
-        return _dispatcher.CheckAccess();
+        return _dispatcherQueue.HasThreadAccess;
     }
 }

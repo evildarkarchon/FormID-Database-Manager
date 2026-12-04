@@ -236,6 +236,7 @@ public class LoadTests : IDisposable
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var pluginList = new PluginList(new SequencedPluginListGameLoadOrders(membershipSnapshots));
+        pluginList.SetAdvancedMode(AdvancedMode.On);
         using var presentationAdapter = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
         // Act
@@ -252,8 +253,7 @@ public class LoadTests : IDisposable
 
             // Refreshing the same source grows confirmed membership through the production projection boundary.
             await pluginList.RefreshAsync(
-                PluginListSource.Create(GameRelease.SkyrimSE, _testDirectory),
-                AdvancedMode.On);
+                PluginListSource.Create(GameRelease.SkyrimSE, _testDirectory));
 
             // Process some operations
             viewModel.PluginFilter = "Plugin_";
@@ -301,11 +301,11 @@ public class LoadTests : IDisposable
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var pluginList = new PluginList(new SequencedPluginListGameLoadOrders([pluginNames]));
+        pluginList.SetAdvancedMode(AdvancedMode.On);
         using var presentationAdapter = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, _testDirectory),
-            AdvancedMode.On);
+            PluginListSource.Create(GameRelease.SkyrimSE, _testDirectory));
         Assert.Equal(updateCount, viewModel.Plugins.Count);
 
         // Act

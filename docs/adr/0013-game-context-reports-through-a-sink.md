@@ -97,4 +97,7 @@ The rest of ADR-0011 stands:
   - `GameContext.cs` has a closed set of string literals, as `ProcessingRunControl.cs` does.
 - WinUI keeps its `InternalsVisibleTo` access to Core. Closing that access is a separate question about the shell's
   boundary.
+
+  > *Note (2026-12-04):* Superseded by ADR-0017, which removes WinUI's `InternalsVisibleTo` access and makes Core's
+  > 7-type `public` surface the compiler-enforced shell seam.
 - This ADR records the decision ahead of the change.

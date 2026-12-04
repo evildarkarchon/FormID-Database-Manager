@@ -93,7 +93,6 @@ public sealed class PluginListTests
 
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         var current = sut.Current;
@@ -130,7 +129,6 @@ public sealed class PluginListTests
 
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var refreshing = sut.Current;
 
@@ -176,7 +174,6 @@ public sealed class PluginListTests
 
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             callerCancellation.Token);
 
         Assert.Equal(GameRelease.SkyrimSE, operation.GameRelease);
@@ -200,10 +197,10 @@ public sealed class PluginListTests
     {
         var discovery = new DeterministicPluginListGameLoadOrders("skyrim.ESM", "UPDATE.ESM", "User.esp");
         using var sut = new PluginList(discovery);
+        sut.SetAdvancedMode(AdvancedMode.On);
 
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.On,
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
@@ -246,7 +243,6 @@ public sealed class PluginListTests
 
         await sut.RefreshAsync(
             PluginListSource.Create(gameRelease, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
@@ -263,7 +259,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var beforeSelection = sut.Current;
         var changedCount = 0;
@@ -296,7 +291,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
 
@@ -317,7 +311,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
         sut.Apply(new PluginSelectionByNameIntent(membershipVersion, "First.esp", true));
@@ -341,7 +334,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var unchanged = sut.Current;
         var changedCount = 0;
@@ -368,7 +360,6 @@ public sealed class PluginListTests
 
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("StayA.esp", "Removed.esp", "StayB.esp");
         await initialRefresh;
@@ -377,7 +368,6 @@ public sealed class PluginListTests
 
         var sameSourceRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         refreshed.Complete("stayb.ESP", "New.esp", "staya.ESP");
         await sameSourceRefresh;
@@ -389,7 +379,6 @@ public sealed class PluginListTests
 
         var reappearanceRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         reappeared.Complete("Removed.esp", "STAYA.esp", "STAYB.esp");
         await reappearanceRefresh;
@@ -407,12 +396,10 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var staleMembershipVersion = sut.Current.Confirmed!.MembershipVersion;
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var unchanged = sut.Current;
         var membershipVersion = unchanged.Confirmed!.MembershipVersion;
@@ -446,7 +433,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
         sut.Apply(new PluginSelectionForAllIntent(membershipVersion, true));
@@ -471,14 +457,12 @@ public sealed class PluginListTests
         var gameDirectory = CreateGameDirectory();
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("First.esp", "Second.esp");
         await initialRefresh;
 
         var sameSourceRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var beforeSelection = Assert.IsType<PluginListRefreshingState>(sut.Current);
         sut.Apply(
@@ -512,7 +496,6 @@ public sealed class PluginListTests
 
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Null(sut.Current.Confirmed);
@@ -547,7 +530,6 @@ public sealed class PluginListTests
 
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, firstDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("Initial.esp");
         await initialRefresh;
@@ -555,7 +537,6 @@ public sealed class PluginListTests
 
         var replacementRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, secondDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.False(replacementRefresh.IsCompleted);
@@ -583,7 +564,6 @@ public sealed class PluginListTests
 
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("Initial.esp");
         await initialRefresh;
@@ -591,7 +571,6 @@ public sealed class PluginListTests
 
         var replacementRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.On,
             TestContext.Current.CancellationToken);
 
         Assert.False(replacementRefresh.IsCompleted);
@@ -614,7 +593,6 @@ public sealed class PluginListTests
 
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("Initial.esp");
         await initialRefresh;
@@ -622,7 +600,6 @@ public sealed class PluginListTests
 
         var replacementRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         replacement.Fail("The refreshed Plugin List could not be read.");
         await replacementRefresh;
@@ -644,7 +621,7 @@ public sealed class PluginListTests
         var failedSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         var otherSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        await sut.RefreshAsync(failedSource, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(failedSource, TestContext.Current.CancellationToken);
 
         Assert.IsType<PluginListFailedState>(sut.Current);
         Assert.True(sut.Current.HasFailedFor(failedSource));
@@ -664,7 +641,7 @@ public sealed class PluginListTests
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         Assert.False(sut.Current.HasFailedFor(source));
 
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         Assert.IsType<PluginListReadyState>(sut.Current);
         Assert.False(sut.Current.HasFailedFor(source));
 
@@ -672,7 +649,7 @@ public sealed class PluginListTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => sut.RefreshAsync(source, AdvancedMode.Off, cancelled.Token));
+            () => sut.RefreshAsync(source, cancelled.Token));
         Assert.IsType<PluginListCancelledState>(sut.Current);
         Assert.False(sut.Current.HasFailedFor(source));
 
@@ -703,7 +680,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes("User.esp")));
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.Throws<ArgumentNullException>(() => sut.Current.ConfirmationFor(null!));
@@ -718,7 +694,7 @@ public sealed class PluginListTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes("User.esp")));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         var ready = Assert.IsType<PluginListReadyState>(sut.Current);
         var available = Assert.IsType<ConfirmedPluginListAvailable>(sut.Current.ConfirmationFor(source));
@@ -735,7 +711,7 @@ public sealed class PluginListTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(held));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var refresh = sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.IsType<PluginListRefreshingState>(sut.Current);
         Assert.IsType<ConfirmedPluginListLoading>(sut.Current.ConfirmationFor(source));
@@ -758,11 +734,11 @@ public sealed class PluginListTests
         var failedSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         var otherSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        await sut.RefreshAsync(readySource, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(readySource, TestContext.Current.CancellationToken);
         Assert.IsType<PluginListReadyState>(sut.Current);
         Assert.IsType<ConfirmedPluginListLoading>(sut.Current.ConfirmationFor(otherSource));
 
-        await sut.RefreshAsync(failedSource, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(failedSource, TestContext.Current.CancellationToken);
         Assert.IsType<PluginListFailedState>(sut.Current);
         Assert.Null(sut.Current.Confirmed);
         Assert.IsType<ConfirmedPluginListLoading>(sut.Current.ConfirmationFor(otherSource));
@@ -779,10 +755,10 @@ public sealed class PluginListTests
             ScriptedDiscovery.Completes("User.esp"),
             held));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var retained = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
-        var refresh = sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.IsType<PluginListRefreshingState>(sut.Current);
         var available = Assert.IsType<ConfirmedPluginListAvailable>(sut.Current.ConfirmationFor(source));
@@ -801,7 +777,7 @@ public sealed class PluginListTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Fails()));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.IsType<PluginListFailedState>(sut.Current);
         Assert.IsType<ConfirmedPluginListUnavailable>(sut.Current.ConfirmationFor(source));
@@ -818,10 +794,10 @@ public sealed class PluginListTests
             ScriptedDiscovery.Completes("User.esp"),
             ScriptedDiscovery.Fails()));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var retained = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.IsType<PluginListFailedState>(sut.Current);
         Assert.True(sut.Current.HasFailedFor(source));
@@ -842,7 +818,7 @@ public sealed class PluginListTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => sut.RefreshAsync(source, AdvancedMode.Off, cancelled.Token));
+            () => sut.RefreshAsync(source, cancelled.Token));
 
         Assert.IsType<PluginListCancelledState>(sut.Current);
         Assert.IsType<ConfirmedPluginListUnavailable>(sut.Current.ConfirmationFor(source));
@@ -858,13 +834,13 @@ public sealed class PluginListTests
             ScriptedDiscovery.Completes("User.esp"),
             ScriptedDiscovery.Cancels()));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var retained = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => sut.RefreshAsync(source, AdvancedMode.Off, cancelled.Token));
+            () => sut.RefreshAsync(source, cancelled.Token));
 
         Assert.IsType<PluginListCancelledState>(sut.Current);
         var available = Assert.IsType<ConfirmedPluginListAvailable>(sut.Current.ConfirmationFor(source));
@@ -881,7 +857,7 @@ public sealed class PluginListTests
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
         await Assert.ThrowsAsync<IOException>(
-            () => sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken));
+            () => sut.RefreshAsync(source, TestContext.Current.CancellationToken));
 
         Assert.IsType<PluginListFaultedState>(sut.Current);
         Assert.IsType<ConfirmedPluginListUnavailable>(sut.Current.ConfirmationFor(source));
@@ -897,11 +873,11 @@ public sealed class PluginListTests
             ScriptedDiscovery.Completes("User.esp"),
             ScriptedDiscovery.Faults()));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var retained = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
         await Assert.ThrowsAsync<IOException>(
-            () => sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken));
+            () => sut.RefreshAsync(source, TestContext.Current.CancellationToken));
 
         Assert.IsType<PluginListFaultedState>(sut.Current);
         var available = Assert.IsType<ConfirmedPluginListAvailable>(sut.Current.ConfirmationFor(source));
@@ -920,7 +896,7 @@ public sealed class PluginListTests
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes("User.esp")));
         var gameDirectory = CreateGameDirectory();
         var source = PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory);
-        await sut.RefreshAsync(source, AdvancedMode.Off, TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         // Where paths compare case-insensitively the asked-about spelling also differs in case, so the ordinal check
         // below tells the confirmed source apart from one rebuilt from the asked-about directory.
         var dataDirectoryName = OperatingSystem.IsWindows() ? "data" : "Data";
@@ -945,7 +921,6 @@ public sealed class PluginListTests
         var gameDirectory = CreateGameDirectory();
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         var confirmation = sut.Current.ConfirmationFor(PluginListSource.Create(GameRelease.Fallout4, gameDirectory));
@@ -964,12 +939,10 @@ public sealed class PluginListTests
 
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var newerDirectory = CreateGameDirectory();
         var newerRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         Assert.True(older.CancellationToken.IsCancellationRequested);
@@ -1000,12 +973,10 @@ public sealed class PluginListTests
 
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var newerDirectory = CreateGameDirectory();
         var newerRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         newer.Complete("Newer.esp");
@@ -1032,7 +1003,6 @@ public sealed class PluginListTests
         var gameDirectory = CreateGameDirectory();
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             callerCancellation.Token);
         var refreshingStateRevision = sut.Current.StateRevision;
         var refreshingActivityRevision = sut.Current.ActivityRevision;
@@ -1062,14 +1032,12 @@ public sealed class PluginListTests
         var gameDirectory = CreateGameDirectory();
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("Retained.esp");
         await initialRefresh;
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             callerCancellation.Token);
 
         Assert.Same(confirmed, Assert.IsType<PluginListRefreshingState>(sut.Current).Confirmed);
@@ -1092,11 +1060,9 @@ public sealed class PluginListTests
         using var callerCancellation = new CancellationTokenSource();
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             callerCancellation.Token);
         var newerRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var newerRefreshingState = sut.Current;
 
@@ -1124,7 +1090,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         var retiredRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var retirementFailure = new InvalidOperationException("Synthetic retirement callback failure.");
         var terminalNotificationFailure = new InvalidOperationException("Synthetic terminal notification failure.");
@@ -1144,7 +1109,6 @@ public sealed class PluginListTests
         var propagated = await Assert.ThrowsAsync<AggregateException>(
             () => sut.RefreshAsync(
                 PluginListSource.Create(GameRelease.SkyrimSE, replacementDirectory),
-                AdvancedMode.Off,
                 TestContext.Current.CancellationToken));
 
         Assert.True(terminalNotificationAttempted);
@@ -1163,7 +1127,6 @@ public sealed class PluginListTests
         Assert.Equal(faultedActivityRevision, sut.Current.ActivityRevision);
         var retryRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, replacementDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         retry.Complete("Retry.esp");
         await retryRefresh;
@@ -1180,7 +1143,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
 
         sut.Invalidate();
@@ -1209,7 +1171,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var retirementFailure = new InvalidOperationException("Synthetic retirement callback failure.");
         using var registration = operation.CancellationToken.Register(() => throw retirementFailure);
@@ -1237,7 +1198,6 @@ public sealed class PluginListTests
         var sut = new PluginList(discovery);
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var stateBeforeDisposal = sut.Current;
 
@@ -1253,10 +1213,10 @@ public sealed class PluginListTests
         await Assert.ThrowsAsync<ObjectDisposedException>(
             () => sut.RefreshAsync(
                 PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-                AdvancedMode.Off,
                 TestContext.Current.CancellationToken));
         Assert.Throws<ObjectDisposedException>(
             () => sut.Apply(new PluginSelectionForAllIntent(1, true)));
+        Assert.Throws<ObjectDisposedException>(() => sut.SetAdvancedMode(AdvancedMode.On));
     }
 
     [Fact]
@@ -1267,19 +1227,13 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         var validRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var validState = sut.Current;
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => sut.RefreshAsync(
-                PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-                (AdvancedMode)int.MaxValue,
-                TestContext.Current.CancellationToken));
+        Assert.Throws<ArgumentOutOfRangeException>(() => sut.SetAdvancedMode((AdvancedMode)int.MaxValue));
         await Assert.ThrowsAsync<ArgumentNullException>(
             () => sut.RefreshAsync(
                 null!,
-                AdvancedMode.Off,
                 TestContext.Current.CancellationToken));
 
         Assert.False(operation.CancellationToken.IsCancellationRequested);
@@ -1303,14 +1257,12 @@ public sealed class PluginListTests
         var gameDirectory = CreateGameDirectory();
         var initialRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         initial.Complete("Retained.esp");
         await initialRefresh;
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var refreshingStateRevision = sut.Current.StateRevision;
         var refreshingActivityRevision = sut.Current.ActivityRevision;
@@ -1355,7 +1307,6 @@ public sealed class PluginListTests
 
         var thrown = await Assert.ThrowsAsync<IOException>(() => sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken));
 
         Assert.Same(observerFailure, thrown);
@@ -1369,7 +1320,6 @@ public sealed class PluginListTests
         using var sut = new PluginList(discovery);
         await sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            AdvancedMode.Off,
             TestContext.Current.CancellationToken);
         var confirmedRevision = sut.Current.StateRevision;
         var confirmedActivityRevision = sut.Current.ActivityRevision;
@@ -1380,6 +1330,305 @@ public sealed class PluginListTests
         Assert.IsType<PluginListNoSourceState>(sut.Current);
         Assert.Equal(confirmedRevision + 1, sut.Current.StateRevision);
         Assert.Equal(confirmedActivityRevision + 1, sut.Current.ActivityRevision);
+    }
+
+    /// <summary>
+    ///     Verifies that toggling Advanced Mode re-projects the retained unfiltered discovery silently (advancing
+    ///     StateRevision and MembershipVersion while preserving ActivityRevision and state variant), preserves non-base
+    ///     selections in discovery order and casing, and drops selected Base Game Plugins when hidden (ADR-0009).
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_ConfirmedPluginList_ReProjectsSilentlyAndDropsBaseSelectionsOnHide()
+    {
+        var discovery = new DeterministicPluginListGameLoadOrders(
+            "skyrim.ESM",
+            "UserA.esp",
+            "UPDATE.ESM",
+            "UserB.esp");
+        using var sut = new PluginList(discovery);
+        await sut.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        var initialVersion = sut.Current.Confirmed!.MembershipVersion;
+        sut.Apply(new PluginSelectionByNameIntent(initialVersion, "UserB.esp", true));
+        sut.Apply(new PluginSelectionByNameIntent(initialVersion, "UserA.esp", true));
+        var beforeOn = sut.Current;
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        var afterOn = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(1, changedCount);
+        Assert.Equal(beforeOn.StateRevision + 1, afterOn.StateRevision);
+        Assert.Equal(beforeOn.ActivityRevision, afterOn.ActivityRevision);
+        Assert.Equal(initialVersion + 1, afterOn.Confirmed.MembershipVersion);
+        Assert.Equal(AdvancedMode.On, afterOn.Confirmed.AdvancedMode);
+        Assert.Equal(
+            ["skyrim.ESM", "UserA.esp", "UPDATE.ESM", "UserB.esp"],
+            afterOn.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+        Assert.Equal(["UserA.esp", "UserB.esp"], afterOn.Confirmed.SelectedPluginNames);
+
+        sut.Apply(new PluginSelectionByNameIntent(afterOn.Confirmed.MembershipVersion, "skyrim.ESM", true));
+        sut.Apply(new PluginSelectionByNameIntent(afterOn.Confirmed.MembershipVersion, "UPDATE.ESM", true));
+        var beforeOff = sut.Current;
+        changedCount = 0;
+
+        sut.SetAdvancedMode(AdvancedMode.Off);
+
+        var afterOff = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(1, changedCount);
+        Assert.Equal(beforeOff.StateRevision + 1, afterOff.StateRevision);
+        Assert.Equal(beforeOff.ActivityRevision, afterOff.ActivityRevision);
+        Assert.Equal(beforeOff.Confirmed!.MembershipVersion + 1, afterOff.Confirmed.MembershipVersion);
+        Assert.Equal(AdvancedMode.Off, afterOff.Confirmed.AdvancedMode);
+        Assert.Equal(["UserA.esp", "UserB.esp"], afterOff.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+        Assert.Equal(["UserA.esp", "UserB.esp"], afterOff.Confirmed.SelectedPluginNames);
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        var afterSecondOn = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(
+            ["skyrim.ESM", "UserA.esp", "UPDATE.ESM", "UserB.esp"],
+            afterSecondOn.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+        // Base Game Plugin selections were dropped on hide rather than remembered in hidden state.
+        Assert.Equal(["UserA.esp", "UserB.esp"], afterSecondOn.Confirmed.SelectedPluginNames);
+    }
+
+    /// <summary>
+    ///     Verifies that toggling Advanced Mode with a Confirmed Plugin List still advances StateRevision and
+    ///     MembershipVersion and updates Confirmed.AdvancedMode even when discovery returned zero Base Game Plugins.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_NoBaseGamePluginsInDiscovery_StillAdvancesMembershipVersionAndUpdatesMode()
+    {
+        var discovery = new DeterministicPluginListGameLoadOrders("UserA.esp");
+        using var sut = new PluginList(discovery);
+        await sut.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        var beforeToggle = sut.Current;
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        var afterToggle = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(1, changedCount);
+        Assert.Equal(beforeToggle.StateRevision + 1, afterToggle.StateRevision);
+        Assert.Equal(beforeToggle.ActivityRevision, afterToggle.ActivityRevision);
+        Assert.Equal(beforeToggle.Confirmed!.MembershipVersion + 1, afterToggle.Confirmed.MembershipVersion);
+        Assert.Equal(AdvancedMode.On, afterToggle.Confirmed.AdvancedMode);
+        Assert.Equal(["UserA.esp"], afterToggle.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    ///     Verifies that setting an unchanged mode is a no-op, and setting a changed mode with no Confirmed Plugin List
+    ///     stores the mode for future discovery without advancing StateRevision or firing Changed.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_UnchangedModeOrNoConfirmedList_DoesNotPublishState()
+    {
+        var discovery = new DeterministicPluginListGameLoadOrders("Skyrim.esm", "User.esp");
+        using var sut = new PluginList(discovery);
+        var initial = sut.Current;
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.Off);
+        Assert.Same(initial, sut.Current);
+        Assert.Equal(0, changedCount);
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+        Assert.Same(initial, sut.Current);
+        Assert.Equal(0, changedCount);
+
+        await sut.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        var ready = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(AdvancedMode.On, ready.Confirmed.AdvancedMode);
+        Assert.Equal(["Skyrim.esm", "User.esp"], ready.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+
+        changedCount = 0;
+        sut.SetAdvancedMode(AdvancedMode.On);
+        Assert.Same(ready, sut.Current);
+        Assert.Equal(0, changedCount);
+    }
+
+    /// <summary>
+    ///     Verifies that toggling Advanced Mode during an in-flight refresh with no retained confirmation does not cancel
+    ///     the refresh or publish state prematurely, and the refresh completes projected with the latest mode.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_DuringInFlightRefreshWithoutConfirmation_DoesNotCancelAndAppliesLatestModeOnCompletion()
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        var operation = discovery.Enqueue();
+        using var sut = new PluginList(discovery);
+        var refresh = sut.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
+            TestContext.Current.CancellationToken);
+        var refreshingBeforeToggle = Assert.IsType<PluginListRefreshingState>(sut.Current);
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.False(operation.CancellationToken.IsCancellationRequested);
+        Assert.Same(refreshingBeforeToggle, sut.Current);
+        Assert.Equal(0, changedCount);
+
+        operation.Complete("Skyrim.esm", "User.esp");
+        await refresh;
+
+        var ready = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(AdvancedMode.On, ready.Confirmed.AdvancedMode);
+        Assert.Equal(["Skyrim.esm", "User.esp"], ready.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    ///     Verifies that toggling Advanced Mode with a retained confirmation in every non-Ready sourced state variant
+    ///     re-projects in place, preserving the variant, its fields, and ActivityRevision without cancelling any active
+    ///     refresh (ADR-0009).
+    /// </summary>
+    /// <param name="variantName">The non-Ready sourced state variant to test.</param>
+    [Theory]
+    [InlineData(nameof(PluginListRefreshingState))]
+    [InlineData(nameof(PluginListFailedState))]
+    [InlineData(nameof(PluginListCancelledState))]
+    [InlineData(nameof(PluginListFaultedState))]
+    public async Task SetAdvancedMode_RetainedConfirmationInNonReadyVariant_ReProjectsInPlacePreservingVariantAndActivityRevision(
+        string variantName)
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        var initial = discovery.Enqueue();
+        var second = discovery.Enqueue();
+        using var sut = new PluginList(discovery);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+
+        var initialRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+        initial.Complete("Skyrim.esm", "User.esp");
+        await initialRefresh;
+        sut.Apply(new PluginSelectionByNameIntent(sut.Current.Confirmed!.MembershipVersion, "User.esp", true));
+
+        Task? secondRefresh = null;
+        if (variantName == nameof(PluginListRefreshingState))
+        {
+            secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+            second.ReportProgress(2, 5);
+        }
+        else if (variantName == nameof(PluginListFailedState))
+        {
+            secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+            second.Fail("load order unreadable");
+            await secondRefresh;
+        }
+        else if (variantName == nameof(PluginListCancelledState))
+        {
+            using var callerCancellation = new CancellationTokenSource();
+            secondRefresh = sut.RefreshAsync(source, callerCancellation.Token);
+            await callerCancellation.CancelAsync();
+            second.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => secondRefresh);
+        }
+        else
+        {
+            secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+            second.Fault(new IOException("disk fault"));
+            await Assert.ThrowsAsync<IOException>(() => secondRefresh);
+        }
+
+        var beforeToggle = sut.Current;
+        Assert.Equal(variantName, beforeToggle.GetType().Name);
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        var afterToggle = sut.Current;
+        Assert.Equal(1, changedCount);
+        Assert.Equal(variantName, afterToggle.GetType().Name);
+        Assert.Equal(beforeToggle.StateRevision + 1, afterToggle.StateRevision);
+        Assert.Equal(beforeToggle.ActivityRevision, afterToggle.ActivityRevision);
+        var updatedConfirmed = Assert.IsType<ConfirmedPluginList>(afterToggle.Confirmed);
+        Assert.Equal(beforeToggle.Confirmed!.MembershipVersion + 1, updatedConfirmed.MembershipVersion);
+        Assert.Equal(AdvancedMode.On, updatedConfirmed.AdvancedMode);
+        Assert.Equal(["Skyrim.esm", "User.esp"], updatedConfirmed.Entries.Select(static entry => entry.Name).ToArray());
+        Assert.Equal(["User.esp"], updatedConfirmed.SelectedPluginNames);
+
+        if (variantName == nameof(PluginListRefreshingState))
+        {
+            Assert.False(second.CancellationToken.IsCancellationRequested);
+            var refreshing = Assert.IsType<PluginListRefreshingState>(afterToggle);
+            Assert.Equal(2, refreshing.ScannedCount);
+            Assert.Equal(5, refreshing.TotalCount);
+            second.Complete("Skyrim.esm", "User.esp", "New.esp");
+            await secondRefresh!;
+            var completed = Assert.IsType<PluginListReadyState>(sut.Current);
+            Assert.Equal(AdvancedMode.On, completed.Confirmed.AdvancedMode);
+            Assert.Equal(
+                ["Skyrim.esm", "User.esp", "New.esp"],
+                completed.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
+            Assert.Equal(["User.esp"], completed.Confirmed.SelectedPluginNames);
+        }
+        else if (variantName == nameof(PluginListFailedState))
+        {
+            Assert.Equal("load order unreadable", Assert.IsType<PluginListFailedState>(afterToggle).ErrorMessage);
+        }
+    }
+
+    /// <summary>
+    ///     Verifies that invalidation and switching to a different Plugin List Source clear the retained unfiltered
+    ///     discovery in lockstep with Confirmed, so a later Advanced Mode toggle does not re-publish stale entries.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_AfterInvalidateOrDifferentSourceSwitch_ClearsRetainedDiscoveryAndDoesNotPublish()
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        var first = discovery.Enqueue();
+        var second = discovery.Enqueue();
+        var third = discovery.Enqueue();
+        using var sut = new PluginList(discovery);
+        var sourceA = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        var sourceB = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+
+        var firstRefresh = sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
+        first.Complete("Skyrim.esm", "UserA.esp");
+        await firstRefresh;
+
+        sut.Invalidate();
+        var invalidated = sut.Current;
+        var changedCount = 0;
+        sut.Changed += (_, _) => changedCount++;
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.Same(invalidated, sut.Current);
+        Assert.Equal(0, changedCount);
+
+        var secondRefresh = sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
+        second.Complete("Skyrim.esm", "UserA.esp");
+        await secondRefresh;
+        Assert.Equal(AdvancedMode.On, sut.Current.Confirmed!.AdvancedMode);
+
+        var thirdRefresh = sut.RefreshAsync(sourceB, TestContext.Current.CancellationToken);
+        var switchingState = Assert.IsType<PluginListRefreshingState>(sut.Current);
+        Assert.Null(switchingState.Confirmed);
+        changedCount = 0;
+
+        sut.SetAdvancedMode(AdvancedMode.Off);
+
+        Assert.Same(switchingState, sut.Current);
+        Assert.Equal(0, changedCount);
+        Assert.False(third.CancellationToken.IsCancellationRequested);
+
+        third.Complete("Skyrim.esm", "UserB.esp");
+        await thirdRefresh;
+
+        var ready = Assert.IsType<PluginListReadyState>(sut.Current);
+        Assert.Equal(AdvancedMode.Off, ready.Confirmed.AdvancedMode);
+        Assert.Equal(["UserB.esp"], ready.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
     }
 
     private sealed class DeterministicPluginListGameLoadOrders(params string[] pluginNames) : PluginListGameLoadOrdersStub

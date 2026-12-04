@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Mutagen.Bethesda;
 
 namespace FormID_Database_Manager.Services;
 
@@ -11,10 +12,14 @@ internal sealed class PluginList : IDisposable
     private readonly object _gate = new();
     private RefreshOperation? _activeRefresh;
     private long _activityRevision;
+    private AdvancedMode _advancedMode = AdvancedMode.Off;
     private PluginListState _current = new PluginListNoSourceState(0, 0);
     private int _disposed;
     private long _membershipVersion;
     private long _refreshGeneration;
+    // Deduplicated, discovery-ordered unfiltered Plugin names for the current Plugin List Source; retained 1:1 with
+    // _current.Confirmed so Advanced Mode toggles re-project in memory without touching disk.
+    private ImmutableArray<string>? _retainedDiscoveredNames;
     private long _stateRevision;
 
     /// <summary>
@@ -55,6 +60,7 @@ internal sealed class PluginList : IDisposable
             retired = _activeRefresh;
             _activeRefresh = null;
             _refreshGeneration++;
+            _retainedDiscoveredNames = null;
         }
 
         // Disposal only retires work; it deliberately does not publish another state during workflow shutdown.
@@ -68,19 +74,16 @@ internal sealed class PluginList : IDisposable
     public event EventHandler? Changed;
 
     /// <summary>
-    ///     Loads and confirms a Plugin List from a normalized source.
+    ///     Loads and confirms a Plugin List from a normalized source, projecting it with the current Advanced Mode.
     /// </summary>
     /// <param name="source">
     ///     The Plugin List Source whose GameRelease load order and base Plugin rules apply. The caller builds it with
     ///     <see cref="PluginListSource.Create" />, so the Plugin List never validates a directory itself.
     /// </param>
-    /// <param name="advancedMode">Whether base Plugins are included.</param>
     /// <param name="cancellationToken">Cancels the caller's discovery request.</param>
     /// <returns>A task that completes when discovery reaches its terminal state.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="advancedMode" /> is undefined, or discovery returns an unsupported result.
-    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">Discovery returns an unsupported result.</exception>
     /// <exception cref="OperationCanceledException">
     ///     <paramref name="cancellationToken" /> is cancelled, or discovery propagates an unexpected cancellation. Caller
     ///     cancellation activity is published only while this refresh is current.
@@ -91,22 +94,17 @@ internal sealed class PluginList : IDisposable
     /// <exception cref="ObjectDisposedException">The Plugin List has been disposed.</exception>
     /// <remarks>
     ///     Discovery may run off the caller thread. State signals are synchronous on whichever thread publishes each fact.
-    ///     Programming and fatal discovery failures propagate unchanged.
+    ///     Programming and fatal discovery failures propagate unchanged. Changing Advanced Mode while discovery is in
+    ///     flight does not cancel this refresh; completion projects with the latest mode held under the publication gate.
     /// </remarks>
     public async Task RefreshAsync(
         PluginListSource source,
-        AdvancedMode advancedMode,
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         // Rejected before BeginRefresh: a null source would otherwise take over the active generation and then fail
         // inside the gate, silently orphaning the refresh it replaced.
         ArgumentNullException.ThrowIfNull(source);
-        if (!Enum.IsDefined(advancedMode))
-        {
-            throw new ArgumentOutOfRangeException(nameof(advancedMode), advancedMode,
-                "Unsupported Advanced Mode value.");
-        }
 
         var operation = BeginRefresh(source);
 
@@ -134,7 +132,7 @@ internal sealed class PluginList : IDisposable
             switch (result)
             {
                 case AvailablePluginsDiscovered completed:
-                    PublishCompleted(operation, advancedMode, completed.PluginNames);
+                    PublishCompleted(operation, completed.PluginNames);
                     return;
 
                 case GameLoadOrderLocalAccessFailure failed:
@@ -180,6 +178,81 @@ internal sealed class PluginList : IDisposable
     }
 
     /// <summary>
+    ///     Updates Advanced Mode synchronously, re-projecting any retained confirmed membership in memory without
+    ///     cancelling or starting disk discovery.
+    /// </summary>
+    /// <param name="advancedMode">Whether Base Game Plugins are included in the projected Plugin List.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="advancedMode" /> is undefined.</exception>
+    /// <exception cref="ObjectDisposedException">The Plugin List has been disposed.</exception>
+    /// <remarks>
+    ///     <para>
+    ///         When a Confirmed Plugin List is present (in any sourced state variant), changing Advanced Mode projects
+    ///         the retained unfiltered discovery against <see cref="SupportedGameReleases" />, advances
+    ///         <see cref="ConfirmedPluginList.MembershipVersion" /> and <see cref="PluginListState.StateRevision" />,
+    ///         and preserves <see cref="PluginListState.ActivityRevision" /> and the current state variant so
+    ///         presentation updates silently with no scan activity or duplicate loaded message (ADR-0009).
+    ///     </para>
+    ///     <para>
+    ///         Turning Advanced Mode off drops any selected Base Game Plugins while preserving non-base selections in
+    ///         discovery order and casing, keeping <see cref="ConfirmedPluginList.SelectedPluginNames" /> the single
+    ///         truth for selection. When no confirmed membership is present, the new mode is stored for future
+    ///         completions without publishing a state revision.
+    ///     </para>
+    /// </remarks>
+    public void SetAdvancedMode(AdvancedMode advancedMode)
+    {
+        ThrowIfDisposed();
+        if (!Enum.IsDefined(advancedMode))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(advancedMode),
+                advancedMode,
+                "Unsupported Advanced Mode value.");
+        }
+
+        EventHandler? changed;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (_advancedMode == advancedMode)
+            {
+                return;
+            }
+
+            _advancedMode = advancedMode;
+            var confirmed = _current.Confirmed;
+            if (confirmed is null)
+            {
+                return;
+            }
+
+            var retainedDiscoveredNames = _retainedDiscoveredNames
+                ?? throw new InvalidOperationException(
+                    "Confirmed Plugin List is missing its retained unfiltered discovery.");
+            var projectedEntries = ProjectEntries(
+                confirmed.Source.GameRelease,
+                retainedDiscoveredNames,
+                advancedMode);
+            // Reconciling against the newly projected entries drops selected Base Game Plugins on Off while keeping
+            // non-base selections in discovery order and casing.
+            var previouslySelected = new HashSet<string>(
+                confirmed.SelectedPluginNames,
+                StringComparer.OrdinalIgnoreCase);
+            var selectedNames = MaterializeSelectedPluginNames(projectedEntries, previouslySelected);
+            var membershipVersion = ++_membershipVersion;
+            var updatedConfirmed = new ConfirmedPluginList(
+                membershipVersion,
+                confirmed.Source,
+                advancedMode,
+                projectedEntries,
+                selectedNames);
+            changed = PublishConfirmedLocked(updatedConfirmed);
+        }
+
+        changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
     ///     Invalidates any confirmed membership and returns the module to no-source activity.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The Plugin List has been disposed.</exception>
@@ -199,6 +272,7 @@ internal sealed class PluginList : IDisposable
             retired = _activeRefresh;
             _activeRefresh = null;
             _refreshGeneration++;
+            _retainedDiscoveredNames = null;
             changed = PublishActivityLocked((stateRevision, activityRevision) =>
                 new PluginListNoSourceState(stateRevision, activityRevision));
         }
@@ -275,7 +349,7 @@ internal sealed class PluginList : IDisposable
                     completeSelection = completeSelectionBuilder.ToImmutable();
                 }
 
-                changed = PublishSelectionLocked(
+                changed = PublishConfirmedLocked(
                     confirmed with { SelectedPluginNames = completeSelection });
             }
             else if (intent is PluginSelectionByNameIntent individualIntent)
@@ -311,7 +385,7 @@ internal sealed class PluginList : IDisposable
                     selectedNames.Remove(confirmedName);
                 }
 
-                changed = PublishSelectionLocked(
+                changed = PublishConfirmedLocked(
                     confirmed with
                     {
                         SelectedPluginNames = MaterializeSelectedPluginNames(confirmed.Entries, selectedNames)
@@ -346,6 +420,10 @@ internal sealed class PluginList : IDisposable
             var currentConfirmed = _current.Confirmed;
             // The last confirmed membership remains coherent only when the normalized Plugin List Source is unchanged.
             var retainedConfirmed = currentConfirmed?.Source == source ? currentConfirmed : null;
+            if (retainedConfirmed is null)
+            {
+                _retainedDiscoveredNames = null;
+            }
             changed = PublishActivityLocked((stateRevision, activityRevision) =>
                 new PluginListRefreshingState(
                     stateRevision,
@@ -384,15 +462,13 @@ internal sealed class PluginList : IDisposable
     }
 
     /// <summary>
-    ///     Applies base-Plugin and uniqueness rules, reconciles same-source selection, then publishes a new immutable
-    ///     confirmed membership when still current.
+    ///     Validates and deduplicates discovered names, then retains them and projects a new immutable confirmed
+    ///     membership under the latest Advanced Mode when still current.
     /// </summary>
     /// <param name="operation">The refresh generation that produced the discovery result.</param>
-    /// <param name="advancedMode">Whether base Plugins remain eligible for membership.</param>
     /// <param name="discoveredNames">Ordered available names reported by discovery.</param>
     private void PublishCompleted(
         RefreshOperation operation,
-        AdvancedMode advancedMode,
         ImmutableArray<string> discoveredNames)
     {
         if (!IsCurrent(operation))
@@ -400,25 +476,9 @@ internal sealed class PluginList : IDisposable
             return;
         }
 
-        // The constant table is already immutable and case-insensitive, so it is read directly rather than copied.
-        var basePlugins = SupportedGameReleases.ForRelease(operation.Source.GameRelease).BasePlugins;
-        var addedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var entries = ImmutableArray.CreateBuilder<PluginListEntry>();
-
-        foreach (var pluginName in discoveredNames)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
-            if (advancedMode == AdvancedMode.Off && basePlugins.Contains(pluginName))
-            {
-                continue;
-            }
-
-            // Discovery order is authoritative; the first case-insensitive occurrence owns position and casing.
-            if (addedNames.Add(pluginName))
-            {
-                entries.Add(new PluginListEntry(pluginName));
-            }
-        }
+        // Validate and deduplicate outside the gate; Base Game Plugin projection runs inside the gate so it reads
+        // _advancedMode atomically with any concurrent SetAdvancedMode call.
+        var deduplicatedNames = DeduplicateDiscoveredNames(discoveredNames);
 
         EventHandler? changed;
         lock (_gate)
@@ -428,7 +488,8 @@ internal sealed class PluginList : IDisposable
                 return;
             }
 
-            var confirmedEntries = entries.ToImmutable();
+            var advancedMode = _advancedMode;
+            var confirmedEntries = ProjectEntries(operation.Source.GameRelease, deduplicatedNames, advancedMode);
             var selectedNames = ImmutableArray<string>.Empty;
             // Reconcile under the publication gate so selection applied during discovery participates in this commit.
             var previousConfirmed = _current.Confirmed;
@@ -447,12 +508,66 @@ internal sealed class PluginList : IDisposable
                 advancedMode,
                 confirmedEntries,
                 selectedNames);
+            _retainedDiscoveredNames = deduplicatedNames;
             _activeRefresh = null;
             changed = PublishActivityLocked((stateRevision, activityRevision) =>
                 new PluginListReadyState(stateRevision, activityRevision, confirmed));
         }
 
         changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    ///     Validates and deduplicates discovered Plugin names case-insensitively while preserving discovery order and
+    ///     first-occurrence casing.
+    /// </summary>
+    /// <param name="discoveredNames">Ordered available names reported by discovery.</param>
+    /// <returns>The unfiltered, deduplicated Plugin names for retention.</returns>
+    private static ImmutableArray<string> DeduplicateDiscoveredNames(ImmutableArray<string> discoveredNames)
+    {
+        var addedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var deduplicated = ImmutableArray.CreateBuilder<string>(discoveredNames.Length);
+
+        foreach (var pluginName in discoveredNames)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
+            // Discovery order is authoritative; the first case-insensitive occurrence owns position and casing.
+            if (addedNames.Add(pluginName))
+            {
+                deduplicated.Add(pluginName);
+            }
+        }
+
+        return deduplicated.ToImmutable();
+    }
+
+    /// <summary>
+    ///     Projects deduplicated discovered Plugin names into visible Plugin List entries for one Advanced Mode.
+    /// </summary>
+    /// <param name="gameRelease">The GameRelease whose Base Game Plugin set applies.</param>
+    /// <param name="discoveredNames">The unfiltered, deduplicated discovered Plugin names.</param>
+    /// <param name="advancedMode">Whether Base Game Plugins are included in the projected entries.</param>
+    /// <returns>The ordered visible Plugin entries for the requested mode.</returns>
+    private static ImmutableArray<PluginListEntry> ProjectEntries(
+        GameRelease gameRelease,
+        ImmutableArray<string> discoveredNames,
+        AdvancedMode advancedMode)
+    {
+        // The constant table is already immutable and case-insensitive, so it is read directly rather than copied.
+        var basePlugins = SupportedGameReleases.ForRelease(gameRelease).BasePlugins;
+        var entries = ImmutableArray.CreateBuilder<PluginListEntry>(discoveredNames.Length);
+
+        foreach (var pluginName in discoveredNames)
+        {
+            if (advancedMode == AdvancedMode.Off && basePlugins.Contains(pluginName))
+            {
+                continue;
+            }
+
+            entries.Add(new PluginListEntry(pluginName));
+        }
+
+        return entries.ToImmutable();
     }
 
     /// <summary>
@@ -545,6 +660,10 @@ internal sealed class PluginList : IDisposable
             }
 
             var retainedConfirmed = _current.Confirmed?.Source == operation.Source ? _current.Confirmed : null;
+            if (retainedConfirmed is null)
+            {
+                _retainedDiscoveredNames = null;
+            }
             _activeRefresh = null;
             changed = PublishActivityLocked((stateRevision, activityRevision) =>
                 createState(stateRevision, activityRevision, retainedConfirmed));
@@ -599,11 +718,12 @@ internal sealed class PluginList : IDisposable
     }
 
     /// <summary>
-    ///     Publishes selection-only state while preserving the current activity occurrence revision.
+    ///     Publishes an updated confirmed membership (selection or Advanced Mode projection) while preserving the
+    ///     current state variant and activity occurrence revision.
     /// </summary>
-    /// <param name="confirmed">The confirmed membership containing the new selection.</param>
+    /// <param name="confirmed">The updated confirmed membership to publish.</param>
     /// <returns>The signal-only change handlers to invoke after releasing the gate.</returns>
-    private EventHandler? PublishSelectionLocked(ConfirmedPluginList confirmed)
+    private EventHandler? PublishConfirmedLocked(ConfirmedPluginList confirmed)
     {
         var nextStateRevision = _stateRevision + 1;
         var current = _current;
@@ -637,11 +757,11 @@ internal sealed class PluginList : IDisposable
                 faulted.Source,
                 confirmed),
             PluginListNoSourceState => throw new InvalidOperationException(
-                "No-source Plugin List state cannot publish confirmed selection."),
+                "No-source Plugin List state cannot publish confirmed membership."),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(current),
                 current,
-                "Unsupported Plugin List state for selection publication.")
+                "Unsupported Plugin List state for confirmed membership publication.")
         };
         _stateRevision = nextStateRevision;
         Volatile.Write(ref _current, state);

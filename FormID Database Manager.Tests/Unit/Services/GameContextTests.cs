@@ -533,7 +533,7 @@ public sealed class GameContextTests : IDisposable
     /// Verifies that Advanced Mode becomes authoritative without retiring a current installed-location lookup.
     /// </summary>
     [Fact]
-    public async Task SetAdvancedModeAsync_DuringLocationLookup_ProjectsImmediatelyAndRefreshesWithLatestMode()
+    public async Task SetAdvancedMode_DuringLocationLookup_ProjectsImmediatelyAndRefreshesWithLatestMode()
     {
         var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowLookupToFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -544,7 +544,7 @@ public sealed class GameContextTests : IDisposable
         var releaseSelection = sut.SelectGameReleaseAsync(GameRelease.Fallout4);
         await lookupStarted.Task;
 
-        await sut.SetAdvancedModeAsync(AdvancedMode.On);
+        sut.SetAdvancedMode(AdvancedMode.On);
 
         AssertReports(
             Reported(State(GameRelease.Fallout4, null)),
@@ -567,11 +567,11 @@ public sealed class GameContextTests : IDisposable
     /// Verifies that an equal Advanced Mode event reports nothing and does not request duplicate Plugin List work.
     /// </summary>
     [Fact]
-    public async Task SetAdvancedModeAsync_EqualValue_IsNoOp()
+    public void SetAdvancedMode_EqualValue_IsNoOp()
     {
         var sut = CreateSut();
 
-        await sut.SetAdvancedModeAsync(AdvancedMode.Off);
+        sut.SetAdvancedMode(AdvancedMode.Off);
 
         Assert.Empty(Reports);
         Assert.Empty(Refreshes);
@@ -581,11 +581,11 @@ public sealed class GameContextTests : IDisposable
     /// Verifies that an undefined Advanced Mode value is a programming error rejected before anything changes.
     /// </summary>
     [Fact]
-    public async Task SetAdvancedModeAsync_UndefinedValue_ThrowsWithoutChangingState()
+    public void SetAdvancedMode_UndefinedValue_ThrowsWithoutChangingState()
     {
         var sut = CreateSut();
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => sut.SetAdvancedModeAsync((AdvancedMode)42));
+        Assert.Throws<ArgumentOutOfRangeException>(() => sut.SetAdvancedMode((AdvancedMode)42));
 
         Assert.Equal(GameContextState.Empty, sut.Current);
         Assert.Empty(Reports);
@@ -593,26 +593,99 @@ public sealed class GameContextTests : IDisposable
     }
 
     /// <summary>
-    /// Verifies that a changed Advanced Mode value is reported before same-source Plugin List refresh completes.
+    /// Verifies that a changed Advanced Mode value is reported and re-projects the current Confirmed Plugin List
+    /// synchronously without triggering another load-order discovery.
     /// </summary>
     [Fact]
-    public async Task SetAdvancedModeAsync_ChangedCompleteContext_ProjectsAndRefreshesCurrentSource()
+    public async Task SetAdvancedMode_ChangedCompleteContext_ProjectsWithoutTriggeringAdditionalDiscovery()
     {
-        var refresh = ScriptedDiscovery.Held();
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
-        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes(), refresh));
+        // Only one discovery is scripted, so a second discovery call would fault loudly.
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp")));
+        await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        Assert.Equal(["User.esp"], PluginList.Current.Confirmed!.Entries.Select(static entry => entry.Name).ToArray());
+        ForgetSetup();
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        AssertReports(Reported(State(GameRelease.SkyrimSE, GameDirectory, [GameDirectory], AdvancedMode.On)));
+        Assert.Empty(Refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
+        Assert.Equal(AdvancedMode.On, confirmed.AdvancedMode);
+        Assert.Equal(["Skyrim.esm", "User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    /// Verifies that toggling Advanced Mode during an in-flight Plugin List discovery does not cancel or restart it,
+    /// and that the discovery completes projected under the latest mode.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_DuringInFlightDiscovery_DoesNotCancelAndProjectsWithLatestModeOnCompletion()
+    {
+        var held = ScriptedDiscovery.Held("Skyrim.esm", "User.esp");
+        _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(held));
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PluginList.Changed += (_, _) =>
+        {
+            if (PluginList.Current is PluginListRefreshingState)
+            {
+                refreshStarted.TrySetResult();
+            }
+        };
+
+        var selection = sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        await refreshStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.IsType<PluginListRefreshingState>(PluginList.Current);
+        Assert.Single(Refreshes);
+
+        sut.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.Single(Refreshes);
+        Assert.IsType<PluginListRefreshingState>(PluginList.Current);
+        Assert.Equal(AdvancedMode.On, sut.Current.AdvancedMode);
+
+        held.Release();
+        await selection;
+
+        AssertSingleRefresh(GameDirectory, GameRelease.SkyrimSE, AdvancedMode.On);
+        Assert.Equal(
+            ["Skyrim.esm", "User.esp"],
+            PluginList.Current.Confirmed!.Entries.Select(static entry => entry.Name).ToArray());
+    }
+
+    /// <summary>
+    /// Verifies that a re-entrant Advanced Mode change triggered inside the sink's state report stays authoritative on
+    /// the borrowed Plugin List instead of being overwritten by the outer call's stale argument.
+    /// </summary>
+    [Fact]
+    public async Task SetAdvancedMode_ReentrantSinkToggle_ForwardsLatestModeToPluginList()
+    {
+        _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp")));
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         ForgetSetup();
 
-        var modeChange = sut.SetAdvancedModeAsync(AdvancedMode.On);
+        var reentered = false;
+        _sink.OnEntry = entry =>
+        {
+            if (!reentered && entry is StateReported { State.AdvancedMode: AdvancedMode.On })
+            {
+                reentered = true;
+                sut.SetAdvancedMode(AdvancedMode.Off);
+            }
+        };
 
-        AssertReports(Reported(State(GameRelease.SkyrimSE, GameDirectory, [GameDirectory], AdvancedMode.On)));
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory), Assert.Single(Refreshes));
+        sut.SetAdvancedMode(AdvancedMode.On);
 
-        refresh.Release();
-        await modeChange;
-
-        AssertSingleRefresh(GameDirectory, GameRelease.SkyrimSE, AdvancedMode.On);
+        Assert.True(reentered);
+        Assert.Equal(AdvancedMode.Off, sut.Current.AdvancedMode);
+        Assert.Empty(Refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
+        Assert.Equal(AdvancedMode.Off, confirmed.AdvancedMode);
+        Assert.Equal(["User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
     }
 
     /// <summary>
@@ -1349,7 +1422,7 @@ public sealed class GameContextTests : IDisposable
 
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         await sut.SelectDetectedDirectoryAsync(@"D:\Games\Skyrim");
-        await sut.SetAdvancedModeAsync(AdvancedMode.On);
+        sut.SetAdvancedMode(AdvancedMode.On);
         await sut.SelectDetectedDirectoryAsync(null);
         await sut.SelectGameReleaseAsync(null);
         await sut.BrowseGameDirectoryAsync();

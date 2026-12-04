@@ -18,7 +18,7 @@ namespace FormID_Database_Manager.Services;
 ///         executor is never dropped.
 ///     </para>
 /// </remarks>
-public sealed class ProcessingRunExecutor : IProcessingRunExecutor
+internal sealed class ProcessingRunExecutor : IProcessingRunExecutor
 {
     private readonly IFormIdTextIngestion _formIdTextIngestion;
     private readonly IPluginIngestion _pluginIngestion;

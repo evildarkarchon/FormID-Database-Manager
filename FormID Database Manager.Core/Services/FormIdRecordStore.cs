@@ -9,12 +9,12 @@ namespace FormID_Database_Manager.Services;
 /// </summary>
 /// <param name="FormId">The hexadecimal FormID value to store.</param>
 /// <param name="Entry">The human-readable Entry associated with the FormID.</param>
-public readonly record struct FormIdRecord(string FormId, string Entry);
+internal readonly record struct FormIdRecord(string FormId, string Entry);
 
 /// <summary>
 ///     Controls how newly ingested FormID records are applied to existing Plugin rows.
 /// </summary>
-public enum UpdateMode
+internal enum UpdateMode
 {
     /// <summary>
     ///     Keep existing rows and append the newly ingested rows.
@@ -33,12 +33,12 @@ public enum UpdateMode
 /// <param name="Plugin">The Plugin value stored with the row.</param>
 /// <param name="FormId">The FormID value stored with the row.</param>
 /// <param name="Entry">The Entry value stored with the row.</param>
-public readonly record struct FormIdStoredRecord(string? Plugin, string? FormId, string? Entry);
+internal readonly record struct FormIdStoredRecord(string? Plugin, string? FormId, string? Entry);
 
 /// <summary>
 ///     Query parameters for reading FormID records from the store.
 /// </summary>
-public sealed record FormIdRecordQuery
+internal sealed record FormIdRecordQuery
 {
     /// <summary>
     ///     A query that returns all records for the store's GameRelease table.
@@ -60,7 +60,7 @@ public sealed record FormIdRecordQuery
 ///     Result of writing one Plugin's FormID records into the store.
 /// </summary>
 /// <param name="RecordCount">The number of FormID records inserted for the Plugin.</param>
-public readonly record struct FormIdPluginWriteResult(int RecordCount);
+internal readonly record struct FormIdPluginWriteResult(int RecordCount);
 
 /// <summary>
 ///     Owns SQLite writes for the FormID Record Store during one processing run.
@@ -69,7 +69,7 @@ public readonly record struct FormIdPluginWriteResult(int RecordCount);
 ///     This module keeps plugin replacement atomic by owning the connection, batching, prepared commands,
 ///     per-plugin transactions, and FormID text staging table behind a small caller interface.
 /// </remarks>
-public sealed class FormIdRecordStore : IFormIdRecordStoreSession
+internal sealed class FormIdRecordStore : IFormIdRecordStoreSession
 {
     private const int PluginBatchSize = 1000;
     private const int TextStagingBatchSize = 10000;
@@ -109,8 +109,8 @@ public sealed class FormIdRecordStore : IFormIdRecordStoreSession
 
     /// <inheritdoc />
     /// <remarks>
-    ///     Implemented explicitly because the role and its row type are internal to FormID Text Ingestion's contracts,
-    ///     while the Store itself is public.
+    ///     Implemented explicitly so callers reach the text-row writer only through FormID Text Ingestion's role
+    ///     interface rather than on the Store type directly.
     /// </remarks>
     Task IFormIdTextRowWriter.WriteTextRowsAsync(
         IAsyncEnumerable<FormIdTextRow> rows,
