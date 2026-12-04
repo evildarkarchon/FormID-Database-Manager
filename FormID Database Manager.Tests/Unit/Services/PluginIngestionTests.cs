@@ -32,9 +32,13 @@ public sealed class PluginIngestionTests : IDisposable
         var recordStore = new RecordingPluginRecordWriter(events);
         IPluginIngestion sut = new PluginIngestion(gameLoadOrders, new ScriptedPluginReader(events));
         var progress = new SynchronousProgress<PluginIngestionProgress>(report =>
-            events.Add(report.Stage == PluginIngestionProgressStage.PreparingLoadOrder
-                ? "progress:preparing"
-                : $"progress:{report.PluginPosition}/{report.TotalPluginCount}:{report.PluginName}"));
+            events.Add(report switch
+            {
+                PluginIngestionPreparingLoadOrder => "progress:preparing",
+                PluginIngestionIngestingPlugin current =>
+                    $"progress:{current.PluginPosition}/{current.TotalPluginCount}:{current.PluginName}",
+                _ => throw new InvalidOperationException($"Unexpected progress report: {report}")
+            }));
         var source = PluginListSource.Create(GameRelease.Starfield, gameDirectory);
 
         var report = await sut.IngestAsync(
@@ -123,14 +127,12 @@ public sealed class PluginIngestionTests : IDisposable
         Assert.Same(ready, Assert.Single(pluginReader.OpenedCases));
         Assert.Collection(
             report.Outcomes,
-            outcome => Assert.Equal(
-                SkippedPluginReason.NotPresentInLoadOrder,
-                Assert.IsType<SkippedPlugin>(outcome).Reason),
+            outcome => Assert.IsType<PluginNotPresentInLoadOrder>(Assert.IsType<SkippedPlugin>(outcome).Reason),
             outcome =>
             {
                 var skipped = Assert.IsType<SkippedPlugin>(outcome);
-                Assert.Equal(SkippedPluginReason.PluginFileUnavailable, skipped.Reason);
-                Assert.Equal(unavailablePath, skipped.ResolvedPluginPath);
+                var unavailable = Assert.IsType<PluginFileUnavailable>(skipped.Reason);
+                Assert.Equal(unavailablePath, unavailable.ResolvedPluginPath);
             },
             outcome => Assert.Equal("READY.esp", Assert.IsType<IngestedPlugin>(outcome).PluginName));
     }
@@ -277,7 +279,7 @@ public sealed class PluginIngestionTests : IDisposable
         var failure = new InvalidOperationException("Structured progress reporter failed.");
         var progress = new SynchronousProgress<PluginIngestionProgress>(report =>
         {
-            if (report is { Stage: PluginIngestionProgressStage.IngestingPlugin, PluginPosition: 2 })
+            if (report is PluginIngestionIngestingPlugin { PluginPosition: 2 })
             {
                 throw failure;
             }
@@ -312,7 +314,7 @@ public sealed class PluginIngestionTests : IDisposable
         using var cancellationTokenSource = new CancellationTokenSource();
         var progress = new SynchronousProgress<PluginIngestionProgress>(report =>
         {
-            if (report.Stage == PluginIngestionProgressStage.IngestingPlugin)
+            if (report is PluginIngestionIngestingPlugin)
             {
                 cancellationTokenSource.Cancel();
             }
@@ -370,7 +372,6 @@ public sealed class PluginIngestionTests : IDisposable
             outcome =>
             {
                 var failed = Assert.IsType<FailedPlugin>(outcome);
-                Assert.Equal(FailedPluginReason.PluginReadFailed, failed.Reason);
                 Assert.Equal(PluginReadPhase.OpeningPlugin, failed.Diagnostic.Phase);
                 Assert.Equal("Invalid plugin header.", failed.Diagnostic.Message);
             },
@@ -414,7 +415,6 @@ public sealed class PluginIngestionTests : IDisposable
             outcome =>
             {
                 var failed = Assert.IsType<FailedPlugin>(outcome);
-                Assert.Equal(FailedPluginReason.PluginReadFailed, failed.Reason);
                 Assert.Equal(PluginReadPhase.ReadingRecords, failed.Diagnostic.Phase);
                 Assert.Equal("Invalid record data.", failed.Diagnostic.Message);
             },
@@ -960,15 +960,11 @@ public sealed class PluginIngestionTests : IDisposable
             events);
         Assert.Collection(
             report.Outcomes,
+            outcome => Assert.IsType<PluginNotPresentInLoadOrder>(Assert.IsType<SkippedPlugin>(outcome).Reason),
             outcome => Assert.Equal(
-                SkippedPluginReason.NotPresentInLoadOrder,
+                new PluginFileUnavailable(Path.Combine(gameDirectory, "Data", "Unavailable.esp")),
                 Assert.IsType<SkippedPlugin>(outcome).Reason),
-            outcome => Assert.Equal(
-                SkippedPluginReason.PluginFileUnavailable,
-                Assert.IsType<SkippedPlugin>(outcome).Reason),
-            outcome => Assert.Equal(
-                SkippedPluginReason.ZeroFormIdRecords,
-                Assert.IsType<SkippedPlugin>(outcome).Reason),
+            outcome => Assert.IsType<ZeroFormIdRecords>(Assert.IsType<SkippedPlugin>(outcome).Reason),
             outcome => Assert.Equal(1, Assert.IsType<IngestedPlugin>(outcome).FormIdCount));
     }
 
@@ -1024,7 +1020,7 @@ public sealed class PluginIngestionTests : IDisposable
             TestContext.Current.CancellationToken);
 
         var skipped = Assert.IsType<SkippedPlugin>(Assert.Single(report.Outcomes));
-        Assert.Equal(SkippedPluginReason.ZeroFormIdRecords, skipped.Reason);
+        Assert.IsType<ZeroFormIdRecords>(skipped.Reason);
         Assert.Single(storedRecords);
         Assert.Contains(storedRecords, record => record is { Plugin: "Empty.esp", FormId: "000001", Entry: "OldEntry" });
     }

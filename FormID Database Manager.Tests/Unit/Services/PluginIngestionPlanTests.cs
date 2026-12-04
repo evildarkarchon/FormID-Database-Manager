@@ -148,15 +148,14 @@ public sealed class PluginIngestionPlanTests : IDisposable
             {
                 var skip = Assert.IsType<PlannedPluginSkip>(planned);
                 Assert.Equal("Absent.esp", skip.PluginName);
-                Assert.Equal(PlannedSkipReason.NotPresentInLoadOrder, skip.Reason);
-                Assert.Null(skip.ResolvedPluginPath);
+                Assert.IsType<PluginNotPresentInLoadOrder>(skip.Reason);
             },
             planned =>
             {
                 var skip = Assert.IsType<PlannedPluginSkip>(planned);
                 Assert.Equal("Unavailable.esp", skip.PluginName);
-                Assert.Equal(PlannedSkipReason.PluginFileUnavailable, skip.Reason);
-                Assert.Equal(Path.Combine(gameDirectory, "Data", "Unavailable.esp"), skip.ResolvedPluginPath);
+                var unavailable = Assert.IsType<PluginFileUnavailable>(skip.Reason);
+                Assert.Equal(Path.Combine(gameDirectory, "Data", "Unavailable.esp"), unavailable.ResolvedPluginPath);
             },
             planned => Assert.IsType<PlannedPluginIngestion>(planned));
     }

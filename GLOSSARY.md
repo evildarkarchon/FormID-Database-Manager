@@ -124,7 +124,7 @@ The single owner of whether a Processing Run is active. It decides each press of
 _Avoid_: Run session, run gate, run manager.
 
 **Processing Run Plan**:
-What a Dry Run reports: the work a Processing Run would do, stated only as far as it can be known without enumerating a single FormID record. For selected Plugins it is one entry per selected Plugin, in selection order — would ingest, or would skip because the Plugin is not in the Game Load Order or its file is unavailable. For a FormID text file it is whether the file is there and how large it is. A Plan therefore cannot predict the third Skipped Plugin reason, zero FormID records, which only enumeration can establish.
+What a Dry Run reports: the work a Processing Run would do, stated only as far as it can be known without enumerating a single FormID record. For selected Plugins it is one entry per selected Plugin, in selection order — would ingest, would skip because the Plugin is not in the Game Load Order or its file is unavailable, or would fail to open. For a FormID text file it is whether the file is there and how large it is. A Plan therefore cannot predict the third Skipped Plugin reason, zero FormID records, which only enumeration can establish.
 _Avoid_: Preview, estimate, simulation, dry-run result.
 
 **Dry Run**:

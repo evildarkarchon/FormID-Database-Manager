@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
@@ -105,38 +107,88 @@ public sealed class PluginIngestionContractTests
     }
 
     /// <summary>
-    ///     Verifies a plan's skip reasons are exactly the two a plan can predict without enumerating records.
+    ///     Verifies the skip-reason hierarchy is a closed two-level union where only the two pre-enumeration reasons
+    ///     can appear in a plan and <see cref="ZeroFormIdRecords" /> cannot.
     /// </summary>
     /// <remarks>
-    ///     The run's third reason, zero FormID records, is deliberately absent: it cannot be known without doing the
-    ///     enumeration a dry run refuses to do, so a plan cannot honestly represent it (issue #67).
+    ///     Zero FormID records cannot be known without doing the enumeration a dry run refuses to do, so the type
+    ///     system excludes <see cref="ZeroFormIdRecords" /> from <see cref="PreEnumerationPluginSkipReason" />
+    ///     (issue #67).
     /// </remarks>
     [Fact]
-    public void PlannedSkipReason_Values_AreOnlyTheTwoPredictableOnes()
+    public void PluginSkipReason_TypeDefinition_IsClosedTwoLevelInternalHierarchy()
     {
-        Assert.Equal(
-            [PlannedSkipReason.NotPresentInLoadOrder, PlannedSkipReason.PluginFileUnavailable],
-            Enum.GetValues<PlannedSkipReason>());
+        AssertClosedInternalHierarchy(
+            typeof(PluginSkipReason),
+            [
+                nameof(PreEnumerationPluginSkipReason),
+                nameof(PluginNotPresentInLoadOrder),
+                nameof(PluginFileUnavailable),
+                nameof(ZeroFormIdRecords)
+            ],
+            typeof(PreEnumerationPluginSkipReason));
+        AssertClosedInternalHierarchy(
+            typeof(PreEnumerationPluginSkipReason),
+            [nameof(PluginNotPresentInLoadOrder), nameof(PluginFileUnavailable)]);
+        Assert.Equal(typeof(PluginSkipReason), typeof(PreEnumerationPluginSkipReason).BaseType);
+        Assert.Equal(typeof(PluginSkipReason), typeof(ZeroFormIdRecords).BaseType);
+        Assert.False(typeof(PreEnumerationPluginSkipReason).IsAssignableFrom(typeof(ZeroFormIdRecords)));
     }
 
     /// <summary>
-    ///     Verifies a planned unavailable-file skip keeps the resolved path, and that no other planned reason may carry
-    ///     one — the same invariant the run's own Skipped Plugin enforces.
+    ///     Verifies <see cref="PluginFileUnavailable" /> retains the resolved Plugin path owned by Plugin Ingestion.
     /// </summary>
     [Fact]
-    public void PlannedPluginSkip_ResolvedPath_IsRequiredForAnUnavailableFileAndRejectedOtherwise()
+    public void PluginFileUnavailable_ValidPath_PreservesResolvedPluginPath()
     {
         var pluginPath = Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Missing.esp");
 
-        var skip = new PlannedPluginSkip("Missing.esp", PlannedSkipReason.PluginFileUnavailable, pluginPath);
-        var missingPath = Assert.Throws<ArgumentNullException>(() =>
-            new PlannedPluginSkip("Missing.esp", PlannedSkipReason.PluginFileUnavailable));
-        var unwantedPath = Assert.Throws<ArgumentException>(() =>
-            new PlannedPluginSkip("Absent.esp", PlannedSkipReason.NotPresentInLoadOrder, pluginPath));
+        var reason = new PluginFileUnavailable(pluginPath);
 
-        Assert.Equal(pluginPath, skip.ResolvedPluginPath);
-        Assert.Equal("resolvedPluginPath", missingPath.ParamName);
-        Assert.Equal("resolvedPluginPath", unwantedPath.ParamName);
+        Assert.Equal(pluginPath, reason.ResolvedPluginPath);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginFileUnavailable" /> rejects null or blank resolved Plugin paths.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void PluginFileUnavailable_BlankResolvedPath_ThrowsArgumentException(string? resolvedPluginPath)
+    {
+        var exception = Assert.ThrowsAny<ArgumentException>(() => new PluginFileUnavailable(resolvedPluginPath!));
+
+        Assert.Equal("resolvedPluginPath", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies a planned skip carries its typed pre-enumeration reason directly without a separate path property.
+    /// </summary>
+    [Fact]
+    public void PlannedPluginSkip_PreEnumerationReasons_PreservesReasonWithoutResolvedPathProperty()
+    {
+        var pluginPath = Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Missing.esp");
+        var notListed = new PluginNotPresentInLoadOrder();
+        var unavailable = new PluginFileUnavailable(pluginPath);
+
+        var absentSkip = new PlannedPluginSkip("Absent.esp", notListed);
+        var unavailableSkip = new PlannedPluginSkip("Missing.esp", unavailable);
+
+        Assert.Equal(notListed, absentSkip.Reason);
+        Assert.Equal(unavailable, unavailableSkip.Reason);
+        Assert.Null(typeof(PlannedPluginSkip).GetProperty("ResolvedPluginPath"));
+    }
+
+    /// <summary>
+    ///     Verifies a planned skip rejects a null reason.
+    /// </summary>
+    [Fact]
+    public void PlannedPluginSkip_NullReason_ThrowsArgumentNullException()
+    {
+        var exception = Assert.Throws<ArgumentNullException>(() => new PlannedPluginSkip("Absent.esp", null!));
+
+        Assert.Equal("reason", exception.ParamName);
     }
 
     /// <summary>
@@ -148,7 +200,7 @@ public sealed class PluginIngestionContractTests
         var planned = new List<PlannedPlugin>
         {
             new PlannedPluginIngestion("First.esp"),
-            new PlannedPluginSkip("Absent.esp", PlannedSkipReason.NotPresentInLoadOrder)
+            new PlannedPluginSkip("Absent.esp", new PluginNotPresentInLoadOrder())
         };
 
         var plan = new PluginIngestionPlan(CreatePlanRequest("First.esp", "Absent.esp"), planned);
@@ -212,6 +264,20 @@ public sealed class PluginIngestionContractTests
     }
 
     /// <summary>
+    ///     Verifies <see cref="ProcessingRunPlan" /> is a closed internal hierarchy whose Plugin plan case is
+    ///     <see cref="PluginIngestionPlan" /> directly without a wrapper record.
+    /// </summary>
+    [Fact]
+    public void ProcessingRunPlan_TypeDefinition_IsClosedInternalHierarchyWithDirectPluginIngestionPlan()
+    {
+        AssertClosedInternalHierarchy(
+            typeof(ProcessingRunPlan),
+            [nameof(FormIdTextRunPlan), nameof(PluginIngestionPlan)]);
+        Assert.Equal(typeof(ProcessingRunPlan), typeof(PluginIngestionPlan).BaseType);
+        Assert.Null(typeof(ProcessingRunPlan).Assembly.GetType("FormID_Database_Manager.Services.PluginRunPlan"));
+    }
+
+    /// <summary>
     ///     Verifies public Processing Run construction does not expose Plugin Ingestion's Game Load Orders or Plugin
     ///     reader dependencies without pinning unrelated constructor evolution.
     /// </summary>
@@ -228,20 +294,102 @@ public sealed class PluginIngestionContractTests
         Assert.DoesNotContain(typeof(IPluginReader), publicDependencyTypes);
     }
 
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionProgress" /> is a closed internal hierarchy of exactly two cases:
+    ///     preparing the load order and ingesting a selected Plugin.
+    /// </summary>
+    [Fact]
+    public void PluginIngestionProgress_TypeDefinition_IsClosedInternalHierarchyOfTwoCases()
+    {
+        AssertClosedInternalHierarchy(
+            typeof(PluginIngestionProgress),
+            [nameof(PluginIngestionPreparingLoadOrder), nameof(PluginIngestionIngestingPlugin)]);
+    }
+
     [Fact]
     public void PluginIngestionProgress_ValidFacts_CreatesStructuredPreparationAndCurrentPluginProgress()
     {
-        var preparing = PluginIngestionProgress.PreparingLoadOrder(3);
-        var current = PluginIngestionProgress.IngestingPlugin("Second.esp", 2, 3);
+        var preparing = new PluginIngestionPreparingLoadOrder(3);
+        var current = new PluginIngestionIngestingPlugin("Second.esp", 2, 3);
 
-        Assert.Equal(PluginIngestionProgressStage.PreparingLoadOrder, preparing.Stage);
-        Assert.Null(preparing.PluginName);
-        Assert.Null(preparing.PluginPosition);
         Assert.Equal(3, preparing.TotalPluginCount);
-        Assert.Equal(PluginIngestionProgressStage.IngestingPlugin, current.Stage);
         Assert.Equal("Second.esp", current.PluginName);
         Assert.Equal(2, current.PluginPosition);
         Assert.Equal(3, current.TotalPluginCount);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionPreparingLoadOrder" /> rejects non-positive total Plugin counts.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void PluginIngestionPreparingLoadOrder_NonPositiveTotalPluginCount_ThrowsArgumentOutOfRangeException(
+        int totalPluginCount)
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new PluginIngestionPreparingLoadOrder(totalPluginCount));
+
+        Assert.Equal("totalPluginCount", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionIngestingPlugin" /> rejects non-positive total Plugin counts.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void PluginIngestionIngestingPlugin_NonPositiveTotalPluginCount_ThrowsArgumentOutOfRangeException(
+        int totalPluginCount)
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new PluginIngestionIngestingPlugin("First.esp", 1, totalPluginCount));
+
+        Assert.Equal("totalPluginCount", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionIngestingPlugin" /> rejects null or blank Plugin names.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void PluginIngestionIngestingPlugin_BlankPluginName_ThrowsArgumentException(string? pluginName)
+    {
+        var exception = Assert.ThrowsAny<ArgumentException>(() =>
+            new PluginIngestionIngestingPlugin(pluginName!, 1, 2));
+
+        Assert.Equal("pluginName", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionIngestingPlugin" /> rejects one-based positions outside the selected count.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(-1, 2)]
+    [InlineData(3, 2)]
+    public void PluginIngestionIngestingPlugin_OutOfRangePluginPosition_ThrowsArgumentOutOfRangeException(
+        int pluginPosition,
+        int totalPluginCount)
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new PluginIngestionIngestingPlugin("First.esp", pluginPosition, totalPluginCount));
+
+        Assert.Equal("pluginPosition", exception.ParamName);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="PluginIngestionOutcome" /> is a closed internal hierarchy of exactly three cases.
+    /// </summary>
+    [Fact]
+    public void PluginIngestionOutcome_TypeDefinition_IsClosedInternalHierarchyOfThreeCases()
+    {
+        AssertClosedInternalHierarchy(
+            typeof(PluginIngestionOutcome),
+            [nameof(IngestedPlugin), nameof(SkippedPlugin), nameof(FailedPlugin)]);
+        Assert.Null(typeof(FailedPlugin).GetProperty("Reason"));
     }
 
     [Fact]
@@ -257,12 +405,10 @@ public sealed class PluginIngestionContractTests
             "detail 6",
             "detail 7"
         };
+        var unavailablePath = Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Skipped.esp");
         var warning = new ProcessingWarning(7, diagnosticDetails);
         var ingested = new IngestedPlugin("Ingested.esp", 42, warning);
-        var skipped = new SkippedPlugin(
-            "Skipped.esp",
-            SkippedPluginReason.PluginFileUnavailable,
-            Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Skipped.esp"));
+        var skipped = new SkippedPlugin("Skipped.esp", new PluginFileUnavailable(unavailablePath));
         var failed = new FailedPlugin(
             "Failed.esp",
             new PluginReadDiagnostic(PluginReadPhase.ReadingRecords, "Invalid record data."));
@@ -274,66 +420,42 @@ public sealed class PluginIngestionContractTests
         Assert.Equal(7, warning.TotalIssueCount);
         Assert.Equal(["detail 1", "detail 2", "detail 3", "detail 4", "detail 5"], warning.DiagnosticDetails);
         Assert.Equal(2, warning.OmittedDetailCount);
-        Assert.Equal(SkippedPluginReason.PluginFileUnavailable, skipped.Reason);
-        Assert.Equal(FailedPluginReason.PluginReadFailed, failed.Reason);
-        Assert.Equal([FailedPluginReason.PluginReadFailed], Enum.GetValues<FailedPluginReason>());
+        Assert.Equal(new PluginFileUnavailable(unavailablePath), skipped.Reason);
         Assert.Equal(PluginReadPhase.ReadingRecords, failed.Diagnostic.Phase);
         Assert.Equal("Invalid record data.", failed.Diagnostic.Message);
-        Assert.Equal(
-            [
-                SkippedPluginReason.NotPresentInLoadOrder,
-                SkippedPluginReason.PluginFileUnavailable,
-                SkippedPluginReason.ZeroFormIdRecords
-            ],
-            Enum.GetValues<SkippedPluginReason>());
     }
 
     /// <summary>
-    ///     Verifies Plugin Ingestion can retain the resolved unavailable-file fact without making Processing Run resolve
-    ///     the GameRelease-specific Data path itself.
+    ///     Verifies <see cref="SkippedPlugin" /> accepts all three skip reasons directly and exposes no separate
+    ///     resolved-path property.
     /// </summary>
     [Fact]
-    public void SkippedPlugin_UnavailableFile_PreservesResolvedPluginPath()
+    public void SkippedPlugin_SkipReasons_PreservesReasonWithoutResolvedPathProperty()
     {
         var pluginPath = Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Missing.esp");
+        var notListed = new PluginNotPresentInLoadOrder();
+        var unavailable = new PluginFileUnavailable(pluginPath);
+        var zeroRecords = new ZeroFormIdRecords();
 
-        var skipped = new SkippedPlugin(
-            "Missing.esp",
-            SkippedPluginReason.PluginFileUnavailable,
-            pluginPath);
+        var absentSkip = new SkippedPlugin("Absent.esp", notListed);
+        var unavailableSkip = new SkippedPlugin("Missing.esp", unavailable);
+        var zeroSkip = new SkippedPlugin("Empty.esp", zeroRecords);
 
-        Assert.Equal(pluginPath, skipped.ResolvedPluginPath);
+        Assert.Equal(notListed, absentSkip.Reason);
+        Assert.Equal(unavailable, unavailableSkip.Reason);
+        Assert.Equal(zeroRecords, zeroSkip.Reason);
+        Assert.Null(typeof(SkippedPlugin).GetProperty("ResolvedPluginPath"));
     }
 
     /// <summary>
-    ///     Verifies an unavailable-file outcome cannot omit the resolved path owned by Plugin Ingestion.
+    ///     Verifies <see cref="SkippedPlugin" /> rejects a null skip reason.
     /// </summary>
     [Fact]
-    public void SkippedPlugin_UnavailableFileWithoutResolvedPath_ThrowsArgumentNullException()
+    public void SkippedPlugin_NullReason_ThrowsArgumentNullException()
     {
-        var exception = Assert.Throws<ArgumentNullException>(() => new SkippedPlugin(
-            "Missing.esp",
-            SkippedPluginReason.PluginFileUnavailable));
+        var exception = Assert.Throws<ArgumentNullException>(() => new SkippedPlugin("Missing.esp", null!));
 
-        Assert.Equal("resolvedPluginPath", exception.ParamName);
-    }
-
-    /// <summary>
-    ///     Verifies other typed skip reasons cannot carry an unrelated unavailable-file path.
-    /// </summary>
-    [Fact]
-    public void SkippedPlugin_OtherReasonWithResolvedPath_ThrowsArgumentException()
-    {
-        var exception = Assert.Throws<ArgumentException>(() => new SkippedPlugin(
-            "Missing.esp",
-            SkippedPluginReason.NotPresentInLoadOrder,
-            Path.Combine(Path.GetTempPath(), "Skyrim", "Data", "Missing.esp")));
-
-        Assert.Equal("resolvedPluginPath", exception.ParamName);
-        Assert.StartsWith(
-            "A resolved Plugin path is only valid for an unavailable Plugin file.",
-            exception.Message,
-            StringComparison.Ordinal);
+        Assert.Equal("reason", exception.ParamName);
     }
 
     [Fact]
@@ -441,7 +563,7 @@ public sealed class PluginIngestionContractTests
     {
         var request = CreateSelectionRequest("Ingested.esp", "Skipped.esp", "Failed.esp");
         var ingested = new IngestedPlugin("Ingested.esp", 3);
-        var skipped = new SkippedPlugin("Skipped.esp", SkippedPluginReason.ZeroFormIdRecords);
+        var skipped = new SkippedPlugin("Skipped.esp", new ZeroFormIdRecords());
         var failed = new FailedPlugin(
             "Failed.esp",
             new PluginReadDiagnostic(PluginReadPhase.OpeningPlugin, "Unreadable header."));
@@ -550,4 +672,45 @@ public sealed class PluginIngestionContractTests
             string.Empty, names, UpdateMode.Append, dryRun: true);
     }
 
+    /// <summary>
+    ///     Verifies that an abstract record is internal, closes its hierarchy with <c>private protected</c> non-copy
+    ///     constructors, and exposes only the expected subtypes in its assembly.
+    /// </summary>
+    private static void AssertClosedInternalHierarchy(
+        Type baseType,
+        string[] expectedSubtypeNames,
+        params Type[] allowedAbstractSubtypes)
+    {
+        var subtypes = baseType.Assembly
+            .GetTypes()
+            .Where(type => type != baseType && baseType.IsAssignableFrom(type))
+            .ToArray();
+        // A record's compiler-generated copy constructor is always protected, so the closing constructor(s) are the
+        // non-copy instance constructors, which must be private protected.
+        var nonCopyConstructors = baseType
+            .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(constructor =>
+                constructor.GetParameters() is not [var parameter] || parameter.ParameterType != baseType)
+            .ToArray();
+
+        Assert.True(baseType.IsAbstract);
+        Assert.True(baseType.IsNotPublic);
+        Assert.NotEmpty(nonCopyConstructors);
+        Assert.All(nonCopyConstructors, constructor => Assert.True(constructor.IsFamilyAndAssembly));
+        Assert.Equal(
+            expectedSubtypeNames.Order(StringComparer.Ordinal),
+            subtypes.Select(static type => type.Name).Order(StringComparer.Ordinal));
+        Assert.All(subtypes, type =>
+        {
+            Assert.True(type.IsNotPublic);
+            if (allowedAbstractSubtypes.Contains(type))
+            {
+                Assert.True(type.IsAbstract);
+            }
+            else
+            {
+                Assert.True(type.IsSealed);
+            }
+        });
+    }
 }

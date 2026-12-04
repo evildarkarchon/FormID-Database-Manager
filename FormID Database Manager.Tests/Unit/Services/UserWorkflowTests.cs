@@ -716,12 +716,12 @@ public class UserWorkflowTests
             ingestingProgress,
             ProcessingRunPresentation.RenderStarting().Value);
         _processingRunExecutor.ProgressToReport.Add(ingestingProgress);
-        _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginRunPlan(new PluginIngestionPlan(
+        _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginIngestionPlan(
             new PluginProcessingRunRequest(
                 PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
                 string.Empty,
                 ["User.esp"], UpdateMode.Append, dryRun: true),
-            [new PlannedPluginIngestion("User.esp")])));
+            [new PlannedPluginIngestion("User.esp")]));
         var projectedStatuses = RecordProjectedStatuses();
         var statusAfterRefresh = string.Empty;
         var valueAfterRefresh = 0d;
@@ -759,12 +759,12 @@ public class UserWorkflowTests
             ingestingProgress,
             ProcessingRunPresentation.RenderStarting().Value);
         _processingRunExecutor.ProgressToReport.Add(ingestingProgress);
-        _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginRunPlan(new PluginIngestionPlan(
+        _processingRunExecutor.Outcome = new PlannedRunOutcome(new PluginIngestionPlan(
             new PluginProcessingRunRequest(
                 PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
                 string.Empty,
                 ["User.esp"], UpdateMode.Append, dryRun: true),
-            [new PlannedPluginIngestion("User.esp")])));
+            [new PlannedPluginIngestion("User.esp")]));
         var projectedStatuses = RecordProjectedStatuses();
         var statusAfterToggle = string.Empty;
         OnRunStatus(ingesting.Status, () =>

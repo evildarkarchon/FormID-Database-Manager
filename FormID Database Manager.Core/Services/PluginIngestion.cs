@@ -83,7 +83,7 @@ internal sealed class PluginIngestion : IPluginIngestion
 
         var totalPluginCount = request.PluginNames.Count;
         var dataPath = request.Source.DataDirectory;
-        progress?.Report(PluginIngestionProgress.PreparingLoadOrder(totalPluginCount));
+        progress?.Report(new PluginIngestionPreparingLoadOrder(totalPluginCount));
         // Synchronous progress callbacks can request cancellation before load-order initialization begins.
         cancellationToken.ThrowIfCancellationRequested();
         var preparedPlugins = _gameLoadOrders.PrepareSelectedPlugins(
@@ -100,14 +100,13 @@ internal sealed class PluginIngestion : IPluginIngestion
 
             var preparedPlugin = preparedPlugins[index];
             var pluginName = preparedPlugin.PluginName;
-            progress?.Report(PluginIngestionProgress.IngestingPlugin(pluginName, index + 1, totalPluginCount));
+            progress?.Report(new PluginIngestionIngestingPlugin(pluginName, index + 1, totalPluginCount));
             // A synchronous reporter can cancel after the selection gate but before this Plugin attempt begins.
             cancellationToken.ThrowIfCancellationRequested();
 
-            var skippedPlugin = GetSkippedPlugin(preparedPlugin);
-            if (skippedPlugin is not null)
+            if (GetPreEnumerationSkip(preparedPlugin) is { } skipReason)
             {
-                outcomes.Add(skippedPlugin);
+                outcomes.Add(new SkippedPlugin(pluginName, skipReason));
                 continue;
             }
 
@@ -199,9 +198,9 @@ internal sealed class PluginIngestion : IPluginIngestion
         PreparedSelectedPlugin preparedPlugin,
         CancellationToken cancellationToken)
     {
-        if (GetSkippedPlugin(preparedPlugin) is { } skippedPlugin)
+        if (GetPreEnumerationSkip(preparedPlugin) is { } skipReason)
         {
-            return ToPlannedSkip(skippedPlugin);
+            return new PlannedPluginSkip(preparedPlugin.PluginName, skipReason);
         }
 
         var readyPlugin = (SelectedPluginReady)preparedPlugin;
@@ -231,33 +230,6 @@ internal sealed class PluginIngestion : IPluginIngestion
 
         cancellationToken.ThrowIfCancellationRequested();
         return new PlannedPluginIngestion(readyPlugin.PluginName);
-    }
-
-    /// <summary>
-    ///     Restates a run's typed skip as the narrower planned skip, which cannot represent a zero-record Plugin.
-    /// </summary>
-    /// <param name="skippedPlugin">The skip classification shared with a real run.</param>
-    /// <returns>The planned skip carrying the same reason and resolved path.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     The skip reason is one a plan cannot reach, which means the shared classification started producing a reason
-    ///     that needs record enumeration to know.
-    /// </exception>
-    private static PlannedPluginSkip ToPlannedSkip(SkippedPlugin skippedPlugin)
-    {
-        return skippedPlugin.Reason switch
-        {
-            SkippedPluginReason.NotPresentInLoadOrder => new PlannedPluginSkip(
-                skippedPlugin.PluginName,
-                PlannedSkipReason.NotPresentInLoadOrder),
-            SkippedPluginReason.PluginFileUnavailable => new PlannedPluginSkip(
-                skippedPlugin.PluginName,
-                PlannedSkipReason.PluginFileUnavailable,
-                skippedPlugin.ResolvedPluginPath),
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(skippedPlugin),
-                skippedPlugin.Reason,
-                "A Processing Run plan cannot represent this skip reason.")
-        };
     }
 
     /// <summary>
@@ -322,7 +294,7 @@ internal sealed class PluginIngestion : IPluginIngestion
 
                 if (writeResult.RecordCount == 0)
                 {
-                    return new SkippedPlugin(readyPlugin.PluginName, SkippedPluginReason.ZeroFormIdRecords);
+                    return new SkippedPlugin(readyPlugin.PluginName, new ZeroFormIdRecords());
                 }
 
                 return new IngestedPlugin(
@@ -374,18 +346,16 @@ internal sealed class PluginIngestion : IPluginIngestion
     ///     Classifies a prepared selection that cannot reach the Plugin reader.
     /// </summary>
     /// <param name="preparedPlugin">The immutable selected-Plugin preparation case.</param>
-    /// <returns>The complete typed skip fact, or <see langword="null" /> when the Plugin can be read.</returns>
-    private static SkippedPlugin? GetSkippedPlugin(PreparedSelectedPlugin preparedPlugin)
+    /// <returns>
+    ///     The predictable pre-enumeration skip reason, or <see langword="null" /> when the Plugin can be opened.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">The prepared selected-Plugin case is unsupported.</exception>
+    private static PreEnumerationPluginSkipReason? GetPreEnumerationSkip(PreparedSelectedPlugin preparedPlugin)
     {
         return preparedPlugin switch
         {
-            SelectedPluginNotListed notListed => new SkippedPlugin(
-                notListed.PluginName,
-                SkippedPluginReason.NotPresentInLoadOrder),
-            SelectedPluginFileUnavailable unavailable => new SkippedPlugin(
-                unavailable.PluginName,
-                SkippedPluginReason.PluginFileUnavailable,
-                unavailable.ResolvedPluginPath),
+            SelectedPluginNotListed => new PluginNotPresentInLoadOrder(),
+            SelectedPluginFileUnavailable unavailable => new PluginFileUnavailable(unavailable.ResolvedPluginPath),
             SelectedPluginReady => null,
             _ => throw new ArgumentOutOfRangeException(
                 nameof(preparedPlugin),

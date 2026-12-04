@@ -369,7 +369,7 @@ internal static class ProcessingRunPresentation
     {
         var plannedWork = plan switch
         {
-            PluginRunPlan pluginPlan => FormatPluginPlan(pluginPlan.Plan),
+            PluginIngestionPlan pluginPlan => FormatPluginPlan(pluginPlan),
             FormIdTextRunPlan textPlan => ImmutableArray.Create(FormatPlannedFormIdTextFile(textPlan)),
             _ => throw new ArgumentOutOfRangeException(nameof(plan), plan, "Unsupported Processing Run plan.")
         };
@@ -427,7 +427,7 @@ internal static class ProcessingRunPresentation
         return planned switch
         {
             PlannedPluginIngestion ingestion => $"Would ingest {ingestion.PluginName}",
-            PlannedPluginSkip skip => $"Would skip {skip.PluginName}: {FormatPlannedSkipReason(skip)}",
+            PlannedPluginSkip skip => $"Would skip {skip.PluginName}: {FormatPreEnumerationSkipReason(skip.Reason)}",
             // Only the opening phase is reachable from a plan, which opens overlays and enumerates no records, so the
             // wording names opening rather than switching on a phase that cannot vary here.
             PlannedPluginFailure failure =>
@@ -440,21 +440,21 @@ internal static class ProcessingRunPresentation
     }
 
     /// <summary>
-    ///     Formats one predictable skip reason for a planned Plugin.
+    ///     Formats one predictable pre-enumeration skip reason shared by real runs and dry-run plans.
     /// </summary>
-    /// <param name="skip">The planned skip facts.</param>
+    /// <param name="reason">The pre-enumeration skip reason.</param>
     /// <returns>The reason clause shown after the Plugin name.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The planned skip reason is unsupported.</exception>
-    private static string FormatPlannedSkipReason(PlannedPluginSkip skip)
+    /// <exception cref="ArgumentOutOfRangeException">The pre-enumeration skip reason is unsupported.</exception>
+    private static string FormatPreEnumerationSkipReason(PreEnumerationPluginSkipReason reason)
     {
-        return skip.Reason switch
+        return reason switch
         {
-            PlannedSkipReason.NotPresentInLoadOrder => "not present in the load order",
-            PlannedSkipReason.PluginFileUnavailable => $"could not find plugin file: {skip.ResolvedPluginPath}",
+            PluginNotPresentInLoadOrder => "not present in the load order",
+            PluginFileUnavailable unavailable => $"could not find plugin file: {unavailable.ResolvedPluginPath}",
             _ => throw new ArgumentOutOfRangeException(
-                nameof(skip),
-                skip.Reason,
-                "Unsupported planned skip reason.")
+                nameof(reason),
+                reason,
+                "Unsupported pre-enumeration skip reason.")
         };
     }
 
@@ -519,19 +519,15 @@ internal static class ProcessingRunPresentation
     ///     Formats one typed Skipped Plugin reason without exposing presentation wording through Plugin Ingestion.
     /// </summary>
     /// <param name="skippedPlugin">The Skipped Plugin facts.</param>
-    /// <returns>User-facing detail for the stable skip reason.</returns>
+    /// <returns>User-facing detail for the skip reason.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The skip reason is unsupported.</exception>
     private static string FormatSkippedPluginDetail(SkippedPlugin skippedPlugin)
     {
-        // Plugin Ingestion owns path resolution; this module only turns its stable facts into presentation wording.
+        // Plugin Ingestion owns path resolution; this module only turns its typed facts into presentation wording.
         var detail = skippedPlugin.Reason switch
         {
-            SkippedPluginReason.NotPresentInLoadOrder =>
-                $"Could not find plugin in load order: {skippedPlugin.PluginName}",
-            SkippedPluginReason.PluginFileUnavailable =>
-                $"Could not find plugin file: {skippedPlugin.ResolvedPluginPath}",
-            SkippedPluginReason.ZeroFormIdRecords =>
-                $"{skippedPlugin.PluginName} produced zero FormID records.",
+            PreEnumerationPluginSkipReason preEnumeration => FormatPreEnumerationSkipReason(preEnumeration),
+            ZeroFormIdRecords => $"{skippedPlugin.PluginName} produced zero FormID records.",
             _ => throw new ArgumentOutOfRangeException(
                 nameof(skippedPlugin),
                 skippedPlugin.Reason,
@@ -542,7 +538,7 @@ internal static class ProcessingRunPresentation
     }
 
     /// <summary>
-    ///     Formats one Failed Plugin from its stable reason and internal diagnostic phase.
+    ///     Formats one Failed Plugin from its internal diagnostic phase and message.
     /// </summary>
     /// <param name="failedPlugin">The Failed Plugin facts.</param>
     /// <returns>User-facing failure detail.</returns>

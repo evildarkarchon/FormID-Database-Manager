@@ -280,9 +280,9 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_SkippedPluginNotPresentInLoadOrder_ReportsTheLoadOrderSkipDetail()
     {
-        var rendered = RenderPluginRun(new SkippedPlugin("Missing.esp", SkippedPluginReason.NotPresentInLoadOrder));
+        var rendered = RenderPluginRun(new SkippedPlugin("Missing.esp", new PluginNotPresentInLoadOrder()));
 
-        AssertSingleSkipReport(rendered, "Missing.esp: Could not find plugin in load order: Missing.esp");
+        AssertSingleSkipReport(rendered, "Missing.esp: not present in the load order");
     }
 
     /// <summary>
@@ -294,9 +294,9 @@ public sealed class ProcessingRunPresentationTests
         const string resolvedPluginPath = @"C:\Games\Skyrim\Data\Missing.esp";
 
         var rendered = RenderPluginRun(
-            new SkippedPlugin("Missing.esp", SkippedPluginReason.PluginFileUnavailable, resolvedPluginPath));
+            new SkippedPlugin("Missing.esp", new PluginFileUnavailable(resolvedPluginPath)));
 
-        AssertSingleSkipReport(rendered, $"Missing.esp: Could not find plugin file: {resolvedPluginPath}");
+        AssertSingleSkipReport(rendered, $"Missing.esp: could not find plugin file: {resolvedPluginPath}");
     }
 
     /// <summary>
@@ -306,7 +306,7 @@ public sealed class ProcessingRunPresentationTests
     [Fact]
     public void Render_SkippedPluginWithZeroFormIdRecords_ReportsTheZeroRecordSkipDetail()
     {
-        var rendered = RenderPluginRun(new SkippedPlugin("Empty.esp", SkippedPluginReason.ZeroFormIdRecords));
+        var rendered = RenderPluginRun(new SkippedPlugin("Empty.esp", new ZeroFormIdRecords()));
 
         AssertSingleSkipReport(rendered, "Empty.esp: Empty.esp produced zero FormID records.");
     }
@@ -452,7 +452,7 @@ public sealed class ProcessingRunPresentationTests
     {
         var rendered = RenderPluginRun(
             new IngestedPlugin("Warned.esp", 2, new ProcessingWarning(1, ["Recoverable issue"])),
-            new SkippedPlugin("Skipped.esp", SkippedPluginReason.ZeroFormIdRecords),
+            new SkippedPlugin("Skipped.esp", new ZeroFormIdRecords()),
             new FailedPlugin(
                 "Bad.esp",
                 new PluginReadDiagnostic(PluginReadPhase.OpeningPlugin, "Invalid plugin header.")),
@@ -542,7 +542,7 @@ public sealed class ProcessingRunPresentationTests
     {
         const string resolvedPluginPath = @"C:\Games\Skyrim\Data\Unavailable.esp";
 
-        var rendered = ProcessingRunPresentation.Render(new PlannedRunOutcome(new PluginRunPlan(
+        var rendered = ProcessingRunPresentation.Render(new PlannedRunOutcome(
             new PluginIngestionPlan(
                 new PluginProcessingRunRequest(
                     PluginListSource.Create(GameRelease.SkyrimSE, @"C:\Games\Skyrim"),
@@ -550,15 +550,14 @@ public sealed class ProcessingRunPresentationTests
                     ["First.esp", "Absent.esp", "Unavailable.esp", "Broken.esp"], UpdateMode.Append, dryRun: true),
                 [
                 new PlannedPluginIngestion("First.esp"),
-                new PlannedPluginSkip("Absent.esp", PlannedSkipReason.NotPresentInLoadOrder),
+                new PlannedPluginSkip("Absent.esp", new PluginNotPresentInLoadOrder()),
                 new PlannedPluginSkip(
                     "Unavailable.esp",
-                    PlannedSkipReason.PluginFileUnavailable,
-                    resolvedPluginPath),
+                    new PluginFileUnavailable(resolvedPluginPath)),
                 new PlannedPluginFailure(
                     "Broken.esp",
                     new PluginReadDiagnostic(PluginReadPhase.OpeningPlugin, "Unreadable header."))
-            ]))));
+            ])));
 
         Assert.Equal(
             [
@@ -593,7 +592,7 @@ public sealed class ProcessingRunPresentationTests
             .Range(1, 40)
             .Select(position => new PlannedPluginIngestion($"Plugin{position}.esp")));
 
-        var rendered = ProcessingRunPresentation.Render(new PlannedRunOutcome(new PluginRunPlan(plan)));
+        var rendered = ProcessingRunPresentation.Render(new PlannedRunOutcome(plan));
 
         var plannedWork = Assert.Single(rendered);
         Assert.Equal(MessageList.Information, plannedWork.List);

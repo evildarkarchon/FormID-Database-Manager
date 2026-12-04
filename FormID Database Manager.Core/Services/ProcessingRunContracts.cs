@@ -325,18 +325,17 @@ internal sealed record CancelledRunOutcome : ProcessingRunOutcome;
 /// <summary>
 ///     The work a dry run would perform, mirroring the request union.
 /// </summary>
-internal abstract record ProcessingRunPlan;
-
-/// <summary>
-///     The planned work of a selected-Plugin dry run.
-/// </summary>
-/// <param name="Plan">What Plugin Ingestion would do to each selected Plugin, in selection order.</param>
 /// <remarks>
-///     The plan is substantive: Plugin Ingestion read the source's Data path, prepared the load order and opened every
-///     selected Plugin's overlay to produce it, so this says what a run would do rather than echoing the names the
-///     user selected.
+///     Derivation is closed to this assembly, matching <see cref="ProcessingRunRequest" /> and
+///     <see cref="ProcessingRunOutcome" />: its two cases are <see cref="PluginIngestionPlan" /> and
+///     <see cref="FormIdTextRunPlan" />.
 /// </remarks>
-internal sealed record PluginRunPlan(PluginIngestionPlan Plan) : ProcessingRunPlan;
+internal abstract record ProcessingRunPlan
+{
+    private protected ProcessingRunPlan()
+    {
+    }
+}
 
 /// <summary>
 ///     The planned work of a FormID text-file dry run, which is a file-metadata lookup and nothing more.
@@ -357,7 +356,7 @@ internal sealed record FormIdTextRunPlan(string FormIdListPath, long? SizeInByte
 /// </summary>
 /// <remarks>
 ///     <para>
-///         This is the run's own vocabulary, not a collaborator's forwarded on: Plugin Ingestion's stage enum and
+///         This is the run's own vocabulary, not a collaborator's forwarded on: Plugin Ingestion's progress facts and
 ///         FormID Text Ingestion's facts are both translated into these cases, so the run says what it is doing in
 ///         terms of its own work rather than in terms of whichever collaborator happens to be doing it.
 ///     </para>

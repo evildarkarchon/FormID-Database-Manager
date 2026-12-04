@@ -162,6 +162,15 @@ Run's plan is terminal for the same reason and goes to the information messages.
 > `FormID_Database_Manager.Services`, so `ProcessingRunPresentation` and `ProcessingRunControl` no longer reference
 > `ViewModels`.
 
+> Note (2026-12-04): `PluginIngestionProgress` is now a closed two-case record union
+> (`PluginIngestionPreparingLoadOrder`, `PluginIngestionIngestingPlugin`) translated to `ProcessingRunProgress` in
+> `ProcessingRun.cs`, retiring `PluginIngestionProgressStage` to match `FormIdTextIngestionProgress`.
+> `PluginIngestionPlan` now derives directly from `ProcessingRunPlan`, retiring the one-field `PluginRunPlan` wrapper
+> to match `FormIdTextRunPlan`. In `ProcessingRunPresentation`, real-run predictable skip details
+> (`PluginNotPresentInLoadOrder` and `PluginFileUnavailable`) share the dry-run skip-reason wording
+> (`not present in the load order` / `could not find plugin file: <path>`), leaving `ZeroFormIdRecords` wording and
+> the real-run five-detail cap unchanged.
+
 ## Consequences
 
 - A caller can ask what a run did without parsing prose. `UserWorkflow` lost `ApplyProcessingRunEvent`, its

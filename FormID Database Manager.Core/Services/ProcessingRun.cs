@@ -181,10 +181,9 @@ internal sealed class ProcessingRunExecutor : IProcessingRunExecutor
                     .ConfigureAwait(false);
 
             case PluginProcessingRunRequest pluginRequest:
-                var plan = await _pluginIngestion
+                return await _pluginIngestion
                     .PlanAsync(pluginRequest, cancellationToken)
                     .ConfigureAwait(false);
-                return new PluginRunPlan(plan);
 
             default:
                 throw new ArgumentOutOfRangeException(
@@ -283,7 +282,7 @@ internal sealed class ProcessingRunExecutor : IProcessingRunExecutor
     }
 
     /// <summary>
-    ///     Creates the reporter that states Plugin Ingestion's stage facts in this run's own vocabulary.
+    ///     Creates the reporter that states Plugin Ingestion's facts in this run's own vocabulary.
     /// </summary>
     /// <param name="progress">The run's progress reporter, or <see langword="null" /> when nobody is listening.</param>
     /// <returns>The reporter, or <see langword="null" /> so Plugin Ingestion can skip reporting entirely.</returns>
@@ -296,32 +295,32 @@ internal sealed class ProcessingRunExecutor : IProcessingRunExecutor
     }
 
     /// <summary>
-    ///     Restates one Plugin Ingestion stage as the run's own progress.
+    ///     Restates one Plugin Ingestion progress fact as the run's own progress.
     /// </summary>
-    /// <param name="value">The structured stage facts Plugin Ingestion reported.</param>
+    /// <param name="value">The load-order preparation or current-Plugin fact Plugin Ingestion reported.</param>
     /// <returns>The same fact in the run's vocabulary.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="value" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The Plugin Ingestion stage is unsupported.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The Plugin Ingestion progress case is unsupported.</exception>
     /// <remarks>
-    ///     The stages map one for one, and this restatement exists anyway: a Processing Run reports what it is doing,
-    ///     not which of its collaborators is doing it, so forwarding the collaborator's enum would leak that seam to
-    ///     everyone who renders run progress.
+    ///     The cases map one for one, and this restatement exists anyway: a Processing Run reports what it is doing,
+    ///     not which of its collaborators is doing it, so forwarding the collaborator's progress union would leak that
+    ///     seam to everyone who renders run progress.
     /// </remarks>
     private static ProcessingRunProgress ProjectPluginIngestionProgress(PluginIngestionProgress value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        return value.Stage switch
+        return value switch
         {
-            PluginIngestionProgressStage.PreparingLoadOrder => new PreparingLoadOrder(value.TotalPluginCount),
-            PluginIngestionProgressStage.IngestingPlugin => new IngestingPlugin(
-                value.PluginName!,
-                value.PluginPosition!.Value,
-                value.TotalPluginCount),
+            PluginIngestionPreparingLoadOrder preparing => new PreparingLoadOrder(preparing.TotalPluginCount),
+            PluginIngestionIngestingPlugin ingesting => new IngestingPlugin(
+                ingesting.PluginName,
+                ingesting.PluginPosition,
+                ingesting.TotalPluginCount),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(value),
-                value.Stage,
-                "Unsupported Plugin Ingestion progress stage.")
+                value,
+                "Unsupported Plugin Ingestion progress case.")
         };
     }
 

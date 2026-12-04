@@ -107,107 +107,20 @@ internal interface IPluginIngestion
 }
 
 /// <summary>
-///     Identifies the transient phase represented by Plugin Ingestion progress facts.
-/// </summary>
-internal enum PluginIngestionProgressStage
-{
-    /// <summary>
-    ///     Load-order preparation is active and no selected Plugin has started.
-    /// </summary>
-    PreparingLoadOrder,
-
-    /// <summary>
-    ///     One selected Plugin is the current attempt.
-    /// </summary>
-    IngestingPlugin
-}
-
-/// <summary>
 ///     Structured transient progress for load-order preparation or the current selected Plugin.
 /// </summary>
-internal sealed record PluginIngestionProgress
+/// <remarks>
+///     Derivation is closed to this assembly: the two cases are <see cref="PluginIngestionPreparingLoadOrder" /> and
+///     <see cref="PluginIngestionIngestingPlugin" />.
+/// </remarks>
+internal abstract record PluginIngestionProgress
 {
-    private PluginIngestionProgress(
-        PluginIngestionProgressStage stage,
-        string? pluginName,
-        int? pluginPosition,
-        int totalPluginCount)
-    {
-        Stage = stage;
-        PluginName = pluginName;
-        PluginPosition = pluginPosition;
-        TotalPluginCount = totalPluginCount;
-    }
-
     /// <summary>
-    ///     The active Plugin Ingestion stage.
-    /// </summary>
-    public PluginIngestionProgressStage Stage { get; }
-
-    /// <summary>
-    ///     The current selected Plugin, or <see langword="null" /> during preparation.
-    /// </summary>
-    public string? PluginName { get; }
-
-    /// <summary>
-    ///     The one-based selection position, or <see langword="null" /> during preparation.
-    /// </summary>
-    public int? PluginPosition { get; }
-
-    /// <summary>
-    ///     The total selected Plugin count.
-    /// </summary>
-    public int TotalPluginCount { get; }
-
-    /// <summary>
-    ///     Creates load-order preparation progress for the captured selection.
+    ///     Captures the positive selected Plugin count shared by every progress case.
     /// </summary>
     /// <param name="totalPluginCount">The positive selected Plugin count.</param>
-    /// <returns>Preparation progress without a current Plugin.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="totalPluginCount" /> is not positive.</exception>
-    public static PluginIngestionProgress PreparingLoadOrder(int totalPluginCount)
-    {
-        EnsurePositiveTotal(totalPluginCount);
-        return new PluginIngestionProgress(
-            PluginIngestionProgressStage.PreparingLoadOrder,
-            null,
-            null,
-            totalPluginCount);
-    }
-
-    /// <summary>
-    ///     Creates current-Plugin progress at a one-based selection position.
-    /// </summary>
-    /// <param name="pluginName">The current selected Plugin.</param>
-    /// <param name="pluginPosition">The one-based position in the captured selection.</param>
-    /// <param name="totalPluginCount">The positive selected Plugin count.</param>
-    /// <returns>Progress facts for the current Plugin attempt.</returns>
-    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     The total is not positive, or the position falls outside the selected Plugin count.
-    /// </exception>
-    public static PluginIngestionProgress IngestingPlugin(
-        string pluginName,
-        int pluginPosition,
-        int totalPluginCount)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
-        EnsurePositiveTotal(totalPluginCount);
-        if (pluginPosition <= 0 || pluginPosition > totalPluginCount)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(pluginPosition),
-                "Plugin position must fall within the selected Plugin count.");
-        }
-
-        return new PluginIngestionProgress(
-            PluginIngestionProgressStage.IngestingPlugin,
-            pluginName,
-            pluginPosition,
-            totalPluginCount);
-    }
-
-    private static void EnsurePositiveTotal(int totalPluginCount)
+    private protected PluginIngestionProgress(int totalPluginCount)
     {
         if (totalPluginCount <= 0)
         {
@@ -215,6 +128,136 @@ internal sealed record PluginIngestionProgress
                 nameof(totalPluginCount),
                 "Plugin Ingestion progress requires at least one selected Plugin.");
         }
+
+        TotalPluginCount = totalPluginCount;
+    }
+
+    /// <summary>
+    ///     The total selected Plugin count.
+    /// </summary>
+    public int TotalPluginCount { get; }
+}
+
+/// <summary>
+///     Load-order preparation is active and no selected Plugin has started.
+/// </summary>
+internal sealed record PluginIngestionPreparingLoadOrder : PluginIngestionProgress
+{
+    /// <summary>
+    ///     Creates load-order preparation progress for the captured selection.
+    /// </summary>
+    /// <param name="totalPluginCount">The positive selected Plugin count.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="totalPluginCount" /> is not positive.</exception>
+    public PluginIngestionPreparingLoadOrder(int totalPluginCount)
+        : base(totalPluginCount)
+    {
+    }
+}
+
+/// <summary>
+///     One selected Plugin is the current ingestion attempt at a one-based selection position.
+/// </summary>
+internal sealed record PluginIngestionIngestingPlugin : PluginIngestionProgress
+{
+    /// <summary>
+    ///     Creates current-Plugin progress at a one-based selection position.
+    /// </summary>
+    /// <param name="pluginName">The current selected Plugin.</param>
+    /// <param name="pluginPosition">The one-based position in the captured selection.</param>
+    /// <param name="totalPluginCount">The positive selected Plugin count.</param>
+    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     The total is not positive, or the position falls outside the selected Plugin count.
+    /// </exception>
+    public PluginIngestionIngestingPlugin(
+        string pluginName,
+        int pluginPosition,
+        int totalPluginCount)
+        : base(totalPluginCount)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
+        if (pluginPosition <= 0 || pluginPosition > totalPluginCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(pluginPosition),
+                "Plugin position must fall within the selected Plugin count.");
+        }
+
+        PluginName = pluginName;
+        PluginPosition = pluginPosition;
+    }
+
+    /// <summary>
+    ///     The current selected Plugin.
+    /// </summary>
+    public string PluginName { get; }
+
+    /// <summary>
+    ///     The one-based position in the captured selection.
+    /// </summary>
+    public int PluginPosition { get; }
+}
+
+/// <summary>
+///     Shared selection-alignment validation for ordered selected-Plugin result containers.
+/// </summary>
+internal static class SelectedPluginSequenceValidation
+{
+    /// <summary>
+    ///     Copies a sequence of per-Plugin entries and verifies that it contains no nulls and matches the request's
+    ///     selected Plugins exactly in count, name, casing, and order.
+    /// </summary>
+    /// <typeparam name="TEntry">The per-Plugin entry type.</typeparam>
+    /// <param name="request">The immutable selected-Plugin request.</param>
+    /// <param name="entries">The ordered entries corresponding to the request.</param>
+    /// <param name="getPluginName">Extracts the Plugin name from one non-null entry.</param>
+    /// <param name="entriesParamName">The caller's parameter name reported in thrown exceptions.</param>
+    /// <returns>An immutable snapshot of the validated entries in selection order.</returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <paramref name="request" /> or <paramref name="entries" /> is <see langword="null" />.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="entries" /> contains a null entry or differs from the request in count, name, casing, or
+    ///     order.
+    /// </exception>
+    internal static ImmutableArray<TEntry> CaptureMatchingSelection<TEntry>(
+        PluginProcessingRunRequest request,
+        IEnumerable<TEntry> entries,
+        Func<TEntry, string> getPluginName,
+        string entriesParamName)
+        where TEntry : class
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(entries, entriesParamName);
+
+        var snapshot = ImmutableArray.CreateRange(entries);
+        if (snapshot.Any(static entry => entry is null))
+        {
+            throw new ArgumentException("Selected Plugin entries must not contain null entries.", entriesParamName);
+        }
+
+        if (snapshot.Length != request.PluginNames.Count)
+        {
+            throw new ArgumentException(
+                "Entries must match the selected Plugins exactly in count, name, casing, and order.",
+                entriesParamName);
+        }
+
+        for (var index = 0; index < snapshot.Length; index++)
+        {
+            // Validate rather than reorder because each position maps back to the authoritative selection.
+            if (!string.Equals(
+                    request.PluginNames[index],
+                    getPluginName(snapshot[index]),
+                    StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    "Entries must match the selected Plugins exactly in count, name, casing, and order.",
+                    entriesParamName);
+            }
+        }
+
+        return snapshot;
     }
 }
 
@@ -230,43 +273,17 @@ internal sealed record PluginIngestionReport
     /// <param name="outcomes">One outcome for every selected Plugin in request order.</param>
     /// <exception cref="ArgumentNullException">Either argument is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
-    ///     Outcomes contain a null entry or disagree with the request cardinality, names, or order.
+    ///     Outcomes contain a null entry or disagree with the request cardinality, names, casing, or order.
     /// </exception>
     public PluginIngestionReport(
         PluginProcessingRunRequest request,
         IEnumerable<PluginIngestionOutcome> outcomes)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(outcomes);
-
-        var outcomeSnapshot = ImmutableArray.CreateRange(outcomes);
-        if (outcomeSnapshot.Any(static outcome => outcome is null))
-        {
-            throw new ArgumentException("Plugin Ingestion outcomes must not contain null entries.", nameof(outcomes));
-        }
-
-        if (outcomeSnapshot.Length != request.PluginNames.Count)
-        {
-            throw new ArgumentException(
-                "Plugin Ingestion must report exactly one outcome for every selected Plugin.",
-                nameof(outcomes));
-        }
-
-        for (var index = 0; index < outcomeSnapshot.Length; index++)
-        {
-            // Validate rather than reorder because each outcome position maps back to the authoritative selection.
-            if (!string.Equals(
-                    request.PluginNames[index],
-                    outcomeSnapshot[index].PluginName,
-                    StringComparison.Ordinal))
-            {
-                throw new ArgumentException(
-                    "Plugin Ingestion outcomes must preserve selected Plugin names and order.",
-                    nameof(outcomes));
-            }
-        }
-
-        Outcomes = outcomeSnapshot;
+        Outcomes = SelectedPluginSequenceValidation.CaptureMatchingSelection(
+            request,
+            outcomes,
+            static outcome => outcome.PluginName,
+            nameof(outcomes));
     }
 
     /// <summary>
@@ -285,7 +302,7 @@ internal abstract record PluginIngestionOutcome
     /// </summary>
     /// <param name="pluginName">The selected Plugin name.</param>
     /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
-    protected PluginIngestionOutcome(string pluginName)
+    private protected PluginIngestionOutcome(string pluginName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginName);
         PluginName = pluginName;
@@ -335,25 +352,66 @@ internal sealed record IngestedPlugin : PluginIngestionOutcome
 }
 
 /// <summary>
-///     The stable reasons a selected Plugin can be skipped without failing Plugin Ingestion.
+///     The closed set of reasons a selected Plugin can be skipped without failing Plugin Ingestion.
 /// </summary>
-internal enum SkippedPluginReason
+/// <remarks>
+///     Derivation is closed to this assembly and split into two levels: reasons predictable before reading records
+///     derive from <see cref="PreEnumerationPluginSkipReason" />, while <see cref="ZeroFormIdRecords" /> derives
+///     directly from this base because only record enumeration can establish it.
+/// </remarks>
+internal abstract record PluginSkipReason
+{
+    private protected PluginSkipReason()
+    {
+    }
+}
+
+/// <summary>
+///     A skip reason that Plugin Ingestion can determine before opening a Plugin or enumerating its records.
+/// </summary>
+/// <remarks>
+///     Shared directly by <see cref="SkippedPlugin" /> and <see cref="PlannedPluginSkip" />: a dry-run plan accepts
+///     only this subset, so the type system prevents a plan from claiming <see cref="ZeroFormIdRecords" /> without
+///     enumerating records.
+/// </remarks>
+internal abstract record PreEnumerationPluginSkipReason : PluginSkipReason
+{
+    private protected PreEnumerationPluginSkipReason()
+    {
+    }
+}
+
+/// <summary>
+///     Game Load Orders prepared the selected Plugin as not listed.
+/// </summary>
+internal sealed record PluginNotPresentInLoadOrder : PreEnumerationPluginSkipReason;
+
+/// <summary>
+///     The selected Plugin's file was unavailable in the resolved Data directory.
+/// </summary>
+internal sealed record PluginFileUnavailable : PreEnumerationPluginSkipReason
 {
     /// <summary>
-    ///     Game Load Orders prepared the selected Plugin as not listed.
+    ///     Creates an unavailable-file skip reason carrying the resolved path that was missing.
     /// </summary>
-    NotPresentInLoadOrder,
+    /// <param name="resolvedPluginPath">The resolved unavailable Plugin file path.</param>
+    /// <exception cref="ArgumentException"><paramref name="resolvedPluginPath" /> is blank.</exception>
+    public PluginFileUnavailable(string resolvedPluginPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolvedPluginPath);
+        ResolvedPluginPath = resolvedPluginPath;
+    }
 
     /// <summary>
-    ///     The selected Plugin file was unavailable at ingestion time.
+    ///     The resolved unavailable Plugin file path.
     /// </summary>
-    PluginFileUnavailable,
-
-    /// <summary>
-    ///     The selected Plugin produced no FormID records.
-    /// </summary>
-    ZeroFormIdRecords
+    public string ResolvedPluginPath { get; }
 }
+
+/// <summary>
+///     The selected Plugin opened and enumerated without producing any FormID records.
+/// </summary>
+internal sealed record ZeroFormIdRecords : PluginSkipReason;
 
 /// <summary>
 ///     A selected Plugin that stored no records for one typed nonfatal reason.
@@ -361,64 +419,22 @@ internal enum SkippedPluginReason
 internal sealed record SkippedPlugin : PluginIngestionOutcome
 {
     /// <summary>
-    ///     Creates a Skipped Plugin fact, retaining the resolved path when the Plugin file was unavailable.
+    ///     Creates a Skipped Plugin outcome for one typed skip reason.
     /// </summary>
     /// <param name="pluginName">The selected Plugin name.</param>
-    /// <param name="reason">The stable reason no records were stored.</param>
-    /// <param name="resolvedPluginPath">
-    ///     The resolved unavailable Plugin path, or <see langword="null" /> for every other skip reason.
-    /// </param>
-    /// <exception cref="ArgumentException">
-    ///     <paramref name="pluginName" /> is blank, the unavailable-file reason lacks a resolved path, or another reason
-    ///     supplies one.
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason" /> is not defined.</exception>
-    public SkippedPlugin(
-        string pluginName,
-        SkippedPluginReason reason,
-        string? resolvedPluginPath = null)
+    /// <param name="reason">The typed reason no records were stored.</param>
+    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="reason" /> is <see langword="null" />.</exception>
+    public SkippedPlugin(string pluginName, PluginSkipReason reason)
         : base(pluginName)
     {
-        if (!Enum.IsDefined(reason))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason));
-        }
-
-        if (reason == SkippedPluginReason.PluginFileUnavailable)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(resolvedPluginPath);
-        }
-        else if (resolvedPluginPath is not null)
-        {
-            throw new ArgumentException(
-                "A resolved Plugin path is only valid for an unavailable Plugin file.",
-                nameof(resolvedPluginPath));
-        }
-
-        Reason = reason;
-        ResolvedPluginPath = resolvedPluginPath;
+        Reason = reason ?? throw new ArgumentNullException(nameof(reason));
     }
 
     /// <summary>
-    ///     The stable reason no records were stored.
+    ///     The typed reason no records were stored.
     /// </summary>
-    public SkippedPluginReason Reason { get; }
-
-    /// <summary>
-    ///     The Plugin Ingestion-resolved unavailable file path, or <see langword="null" /> for other skip reasons.
-    /// </summary>
-    public string? ResolvedPluginPath { get; }
-}
-
-/// <summary>
-///     The stable reason a Plugin-specific failure becomes a Failed Plugin.
-/// </summary>
-internal enum FailedPluginReason
-{
-    /// <summary>
-    ///     A Plugin-specific read failed without failing the surrounding Processing Run.
-    /// </summary>
-    PluginReadFailed
+    public PluginSkipReason Reason { get; }
 }
 
 /// <summary>
@@ -513,7 +529,7 @@ internal sealed record PluginReadDiagnostic
 internal sealed record FailedPlugin : PluginIngestionOutcome
 {
     /// <summary>
-    ///     Creates a Failed Plugin with the stable read-failed reason and internal diagnostics.
+    ///     Creates a Failed Plugin from the internal Plugin-read diagnostics observed while reading it.
     /// </summary>
     /// <param name="pluginName">The selected Plugin name.</param>
     /// <param name="diagnostic">The internal phase and underlying failure message.</param>
@@ -526,12 +542,7 @@ internal sealed record FailedPlugin : PluginIngestionOutcome
     }
 
     /// <summary>
-    ///     The stable classification exposed to Processing Run.
-    /// </summary>
-    public FailedPluginReason Reason => FailedPluginReason.PluginReadFailed;
-
-    /// <summary>
-    ///     Internal Plugin-read diagnostics kept separate from the stable reason.
+    ///     Internal Plugin-read diagnostics for the failure.
     /// </summary>
     public PluginReadDiagnostic Diagnostic { get; }
 }
@@ -542,9 +553,11 @@ internal sealed record FailedPlugin : PluginIngestionOutcome
 /// <remarks>
 ///     The plan mirrors <see cref="PluginIngestionReport" /> in shape and order but not in authority: a report states
 ///     what happened, while a plan states what would happen and is therefore limited to what can be known without
-///     enumerating a single record.
+///     enumerating a single record. As a <see cref="ProcessingRunPlan" /> case, it is produced directly by Plugin
+///     Ingestion after reading the source's Data path, preparing the load order, and opening every selected Plugin's
+///     overlay.
 /// </remarks>
-internal sealed record PluginIngestionPlan
+internal sealed record PluginIngestionPlan : ProcessingRunPlan
 {
     /// <summary>
     ///     Creates a plan validated against the authoritative selection without retaining the request.
@@ -557,25 +570,11 @@ internal sealed record PluginIngestionPlan
     /// </exception>
     public PluginIngestionPlan(PluginProcessingRunRequest request, IEnumerable<PlannedPlugin> plugins)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(plugins);
-
-        var snapshot = ImmutableArray.CreateRange(plugins);
-        if (snapshot.Any(static planned => planned is null))
-        {
-            throw new ArgumentException("A Plugin Ingestion plan must not contain null entries.", nameof(plugins));
-        }
-
-        // Membership is case-insensitive, but a plan must preserve the exact accepted selection for presentation.
-        if (!snapshot.Select(static planned => planned.PluginName)
-                .SequenceEqual(request.PluginNames, StringComparer.Ordinal))
-        {
-            throw new ArgumentException(
-                "Planned entries must match the selected Plugins exactly in count, name, casing, and order.",
-                nameof(plugins));
-        }
-
-        Plugins = snapshot;
+        Plugins = SelectedPluginSequenceValidation.CaptureMatchingSelection(
+            request,
+            plugins,
+            static planned => planned.PluginName,
+            nameof(plugins));
     }
 
     /// <summary>
@@ -624,85 +623,36 @@ internal sealed record PlannedPluginIngestion : PlannedPlugin
 }
 
 /// <summary>
-///     The skip reasons a plan can predict without enumerating records.
-/// </summary>
-/// <remarks>
-///     Deliberately narrower than <see cref="SkippedPluginReason" />: the run's third reason, zero FormID records, is
-///     unpredictable without doing the enumeration a dry run refuses to do, so a plan cannot honestly represent it and
-///     has no case for it at all.
-/// </remarks>
-internal enum PlannedSkipReason
-{
-    /// <summary>
-    ///     Game Load Orders prepared the selected Plugin as not listed.
-    /// </summary>
-    NotPresentInLoadOrder,
-
-    /// <summary>
-    ///     The selected Plugin's file is not present in the resolved Data directory.
-    /// </summary>
-    PluginFileUnavailable
-}
-
-/// <summary>
-///     A selected Plugin a run would skip, for one of the two reasons a plan can predict.
+///     A selected Plugin a run would skip, for one of the pre-enumeration reasons a plan can predict.
 /// </summary>
 internal sealed record PlannedPluginSkip : PlannedPlugin
 {
     /// <summary>
-    ///     Creates a planned skip, retaining the resolved path when the Plugin file is the thing that is missing.
+    ///     Creates a planned skip for one predictable pre-enumeration reason.
     /// </summary>
     /// <param name="pluginName">The selected Plugin name.</param>
     /// <param name="reason">The predictable reason the run would skip it.</param>
-    /// <param name="resolvedPluginPath">
-    ///     The resolved missing Plugin path, or <see langword="null" /> for the load-order reason.
-    /// </param>
-    /// <exception cref="ArgumentException">
-    ///     <paramref name="pluginName" /> is blank, the unavailable-file reason lacks a resolved path, or the
-    ///     load-order reason supplies one.
-    /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="reason" /> is not defined.</exception>
-    public PlannedPluginSkip(string pluginName, PlannedSkipReason reason, string? resolvedPluginPath = null)
+    /// <exception cref="ArgumentException"><paramref name="pluginName" /> is blank.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="reason" /> is <see langword="null" />.</exception>
+    public PlannedPluginSkip(string pluginName, PreEnumerationPluginSkipReason reason)
         : base(pluginName)
     {
-        if (!Enum.IsDefined(reason))
-        {
-            throw new ArgumentOutOfRangeException(nameof(reason));
-        }
-
-        if (reason == PlannedSkipReason.PluginFileUnavailable)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(resolvedPluginPath);
-        }
-        else if (resolvedPluginPath is not null)
-        {
-            throw new ArgumentException(
-                "A resolved Plugin path is only valid for an unavailable Plugin file.",
-                nameof(resolvedPluginPath));
-        }
-
-        Reason = reason;
-        ResolvedPluginPath = resolvedPluginPath;
+        Reason = reason ?? throw new ArgumentNullException(nameof(reason));
     }
 
     /// <summary>
     ///     The predictable reason the run would skip this Plugin.
     /// </summary>
-    public PlannedSkipReason Reason { get; }
-
-    /// <summary>
-    ///     The resolved missing Plugin path, or <see langword="null" /> for the load-order reason.
-    /// </summary>
-    public string? ResolvedPluginPath { get; }
+    public PreEnumerationPluginSkipReason Reason { get; }
 }
 
 /// <summary>
 ///     A selected Plugin whose overlay could not be opened, which a run would report as a Failed Plugin.
 /// </summary>
 /// <remarks>
-///     This is not a skip and carries no <see cref="PlannedSkipReason" />. A plan opens overlays, so it observes this
-///     failure directly rather than predicting it, and reporting the Plugin as one that would be ingested would be a
-///     claim the plan has already disproved.
+///     This is not a skip and carries no <see cref="PreEnumerationPluginSkipReason" />. A plan opens overlays, so it
+///     observes this failure directly rather than predicting it, and reporting the Plugin as one that would be ingested
+///     would be a claim the plan has already disproved.
 /// </remarks>
 internal sealed record PlannedPluginFailure : PlannedPlugin
 {

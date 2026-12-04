@@ -468,8 +468,8 @@ public sealed class ProcessingRunExecutorTests : IDisposable
         var recordStore = new RecordingRecordStoreSession();
         var ingestion = new RecordingReportPluginIngestion((request, _, progress, _) =>
         {
-            progress?.Report(PluginIngestionProgress.PreparingLoadOrder(request.PluginNames.Count));
-            progress?.Report(PluginIngestionProgress.IngestingPlugin("Second.esp", 2, request.PluginNames.Count));
+            progress?.Report(new PluginIngestionPreparingLoadOrder(request.PluginNames.Count));
+            progress?.Report(new PluginIngestionIngestingPlugin("Second.esp", 2, request.PluginNames.Count));
             return Task.FromResult(new PluginIngestionReport(
                 request,
                 [new IngestedPlugin("First.esp", 2), new IngestedPlugin("Second.esp", 3)]));
@@ -560,7 +560,7 @@ public sealed class ProcessingRunExecutorTests : IDisposable
                 request,
                 [
                     new IngestedPlugin("Warned.esp", 1, new ProcessingWarning(1, ["Warned detail"])),
-                    new SkippedPlugin("Skipped.esp", SkippedPluginReason.ZeroFormIdRecords),
+                    new SkippedPlugin("Skipped.esp", new ZeroFormIdRecords()),
                     new FailedPlugin(
                         "Failed.esp",
                         new PluginReadDiagnostic(PluginReadPhase.ReadingRecords, "read failed"))
@@ -606,7 +606,7 @@ public sealed class ProcessingRunExecutorTests : IDisposable
                         "Warned.esp",
                         1,
                         new ProcessingWarning(1, ["recoverable detail"])),
-                    new SkippedPlugin("Skipped.esp", SkippedPluginReason.NotPresentInLoadOrder),
+                    new SkippedPlugin("Skipped.esp", new PluginNotPresentInLoadOrder()),
                     new FailedPlugin(
                         "Failed.esp",
                         new PluginReadDiagnostic(PluginReadPhase.ReadingRecords, "read failed"))
@@ -656,7 +656,7 @@ public sealed class ProcessingRunExecutorTests : IDisposable
                         "Warned.esp",
                         2,
                         new ProcessingWarning(1, ["Recoverable issue"])),
-                    new SkippedPlugin("Skipped.esp", SkippedPluginReason.ZeroFormIdRecords),
+                    new SkippedPlugin("Skipped.esp", new ZeroFormIdRecords()),
                     new FailedPlugin(
                         "Bad.esp",
                         new PluginReadDiagnostic(PluginReadPhase.OpeningPlugin, "Invalid plugin header.")),
@@ -691,7 +691,7 @@ public sealed class ProcessingRunExecutorTests : IDisposable
         var outcomes = Assert.IsType<PluginRunOutcome>(outcome).Report.Outcomes;
         Assert.Equal(["Warned.esp", "Skipped.esp", "Bad.esp", "Good.esp"], outcomes.Select(o => o.PluginName));
         Assert.NotNull(Assert.IsType<IngestedPlugin>(outcomes[0]).Warning);
-        Assert.Equal(SkippedPluginReason.ZeroFormIdRecords, Assert.IsType<SkippedPlugin>(outcomes[1]).Reason);
+        Assert.IsType<ZeroFormIdRecords>(Assert.IsType<SkippedPlugin>(outcomes[1]).Reason);
         Assert.Equal(PluginReadPhase.OpeningPlugin, Assert.IsType<FailedPlugin>(outcomes[2]).Diagnostic.Phase);
         Assert.Null(Assert.IsType<IngestedPlugin>(outcomes[3]).Warning);
     }
@@ -943,7 +943,7 @@ public sealed class ProcessingRunExecutorTests : IDisposable
     /// <returns>The planned Plugin names, in selection order.</returns>
     private static IReadOnlyList<string> AssertPlannedPluginNames(ProcessingRunOutcome outcome)
     {
-        var pluginPlan = Assert.IsType<PluginRunPlan>(Assert.IsType<PlannedRunOutcome>(outcome).Plan).Plan;
+        var pluginPlan = Assert.IsType<PluginIngestionPlan>(Assert.IsType<PlannedRunOutcome>(outcome).Plan);
 
         return pluginPlan.Plugins.Select(planned => planned.PluginName).ToArray();
     }
