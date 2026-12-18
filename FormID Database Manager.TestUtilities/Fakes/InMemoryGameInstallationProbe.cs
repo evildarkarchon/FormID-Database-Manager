@@ -9,7 +9,7 @@ using FormID_Database_Manager.Services;
 using FormID_Database_Manager.TestUtilities.Builders;
 using Mutagen.Bethesda;
 
-namespace FormID_Database_Manager.Tests.Fakes;
+namespace FormID_Database_Manager.TestUtilities.Fakes;
 
 /// <summary>
 ///     The in-memory <see cref="IGameInstallationProbe" />: a declared layout instead of a directory tree on disk.
@@ -18,9 +18,8 @@ namespace FormID_Database_Manager.Tests.Fakes;
 ///     This is the second of the seam's two adapters (ADR-0002). Because <c>GameInstallations</c> has no interface,
 ///     tests substitute this probe and let the real detection rules run against the layout it declares.
 ///     <para>
-///     It lives in the test project rather than beside the other shared fakes in TestUtilities because
-///     <c>IGameInstallationProbe</c> is <c>internal</c> to Core and only the test and WinUI projects are named in
-///     <c>InternalsVisibleTo</c> — TestUtilities cannot see the interface it would have to implement.
+///     Shared in <c>TestUtilities</c> via Core's test-only <c>InternalsVisibleTo</c> allowlist (ADR-0017) so both the
+///     Core and desktop shell test suites can drive deterministic Game Installation detection without touching disk.
 ///     </para>
 /// </remarks>
 internal sealed class InMemoryGameInstallationProbe : IGameInstallationProbe

@@ -6,7 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 
-namespace FormID_Database_Manager.Tests.Fakes;
+namespace FormID_Database_Manager.TestUtilities.Fakes;
 
 /// <summary>
 ///     Records every run it is handed, together with the cancellation token and progress reporter that came with it,

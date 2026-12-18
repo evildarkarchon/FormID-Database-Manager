@@ -22,4 +22,9 @@
     <ProjectReference Include="..\FormID Database Manager.Core\FormID Database Manager.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="FormID Database Manager.Tests" />
+    <InternalsVisibleTo Include="FormID Database Manager.Avalonia.Tests" />
+  </ItemGroup>
+
 </Project>
