@@ -30,8 +30,7 @@
                 "watch",
                 "run",
                 "--project",
-                "${workspaceFolder}/FormID Database Manager.WinUI/FormID Database Manager.WinUI.csproj",
-                "--property:Platform=x64"
+                "${workspaceFolder}/FormID Database Manager.Avalonia/FormID Database Manager.Avalonia.csproj"
             ],
             "problemMatcher": "$msCompile"
         }

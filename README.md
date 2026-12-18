@@ -1,7 +1,8 @@
 # FormID Database Manager
 
-FormID Database Manager is a WinUI desktop application that provides a robust and user-friendly interface for creating
-SQLite databases that store the FormIDs and their associated EditorID or Name value (if any) from Bethesda game plugins.
+FormID Database Manager is an Avalonia desktop application that provides a robust and user-friendly interface for
+creating SQLite databases that store the FormIDs and their associated EditorID or Name value (if any) from Bethesda
+game plugins.
 
 ## Supported Games
 
@@ -11,6 +12,12 @@ SQLite databases that store the FormIDs and their associated EditorID or Name va
 - Fallout 4 (including VR)
 - Starfield
 
+## Supported Platforms
+
+- **Windows x64**: primary native build, test, CI, and portable runtime target.
+- **Linux**: supported via **Wine/Proton** running the Windows x64 portable build (native Linux builds are not
+  supported).
+
 ## Features
 
 - Automatic game detection from directory structure
@@ -18,6 +25,7 @@ SQLite databases that store the FormIDs and their associated EditorID or Name va
 - Batch processing of plugins into a SQLite database
 - Import from pipe-delimited FormID text files (`plugin|formid|entry`)
 - Update mode to replace existing plugin entries
+- Dry-run mode to preview processing without opening or writing the database
 - Progress reporting with cancellation support
 
 ---
@@ -27,24 +35,11 @@ SQLite databases that store the FormIDs and their associated EditorID or Name va
 ### Framework and Technologies
 
 - **C#** / **.NET 10.0**
-- **WinUI 3 / Windows App SDK**: Windows desktop UI framework
+- **Avalonia `12.2.2`** (`Avalonia.Themes.Fluent2`): Desktop UI framework
 - **CommunityToolkit.Mvvm**: MVVM source generators and observable state
 - **Mutagen**: Bethesda plugin parsing library
 - **Microsoft.Data.Sqlite**: SQLite database access
-- **xUnit** + **Moq**: Testing framework
-
----
-
-## WinUI Migration Checkpoint
-
-Phase 0 was recorded on June 9, 2026 before extracting the UI-neutral core boundary.
-
-- Branch/checkpoint: `winui`
-- Worktree state: existing uncommitted OpenSpec/migration-plan changes were present before Phase 1 extraction work began.
-- Baseline build: `dotnet build "FormID Database Manager.slnx"` succeeded with `0` warnings and `0` errors.
-- Baseline tests: `dotnet test "FormID Database Manager.Tests"` passed with `272` passed and `11` skipped.
-- WinUI template status: `dotnet new list winui` exposes the C# `WinUI 3 App`, `WinUI 3 Blazor App`, and `WinUI 3 Class Library` templates.
-- Target deployment model: unpackaged self-contained portable WinUI app. The WinUI project is now the supported desktop shell.
+- **xUnit** + **Avalonia.Headless.XUnit** + **Moq**: Testing framework
 
 ---
 
@@ -53,34 +48,30 @@ Phase 0 was recorded on June 9, 2026 before extracting the UI-neutral core bound
 ### Prerequisites
 
 - [.NET SDK 10.0](https://dotnet.microsoft.com/download) or later
-- Windows 10/11 for default solution and WinUI desktop shell builds
+- Windows 10/11 (x64) for native solution builds, tests, and runs (on Linux, run the Windows x64 portable build via
+  Wine/Proton)
 
 ### Build
 
-Default solution builds are intentionally Windows-only because the active desktop shell targets WinUI and the Windows App SDK. Linux/macOS solution builds are unsupported.
+The supported build host is Windows x64; non-Windows solution builds are intentionally unsupported.
 
-```bash
+```powershell
 dotnet build "FormID Database Manager.slnx"
-```
-
-Build only the WinUI desktop shell:
-
-```bash
-dotnet build "FormID Database Manager.WinUI\FormID Database Manager.WinUI.csproj" -p:Platform=x64
 ```
 
 ### Run
 
-Debug CLI runs use the WinUI project's unpackaged self-contained defaults so the app can launch directly from `dotnet run`.
-
-```bash
-dotnet run --project "FormID Database Manager.WinUI" -p:Platform=x64
+```powershell
+dotnet run --project "FormID Database Manager.Avalonia"
 ```
 
 ### Test
 
-```bash
-dotnet test "FormID Database Manager.Tests"
+Run the non-performance Core test suite and the Avalonia headless UI test suite:
+
+```powershell
+dotnet test "FormID Database Manager.Tests" --filter "Category!=ManualPerformance&Category!=PerformanceRegression&Category!=LoadTest&Category!=StressTest"
+dotnet test "FormID Database Manager.Avalonia.Tests"
 ```
 
 ### Coverage (Machine + Human Readable)
@@ -102,25 +93,26 @@ pwsh ./scripts/run-coverage.ps1 -OpenReport
 
 ### Publish
 
-Portable self-contained, x64 (primary):
+Portable self-contained, Windows x64 (primary):
 
 ```powershell
 pwsh ./scripts/publish-portable.ps1
 ```
 
-Underlying build command:
-
-```powershell
-dotnet build "FormID Database Manager.WinUI\FormID Database Manager.WinUI.csproj" -c Release -p:Platform=x64
-```
+This publishes a self-contained Windows x64 build and packages it into
+`publish/FormID-Database-Manager-portable-win-x64.zip`.
 
 Runtime and distribution notes:
 
-- Portable output carries the .NET and Windows App SDK runtimes with the app; no installer or separate runtime installation is required.
-- Unzip the portable package and run `FormID Database Manager.WinUI.exe` from the extracted folder.
+- Portable output carries the .NET and Avalonia native runtimes with the app; no installer or separate runtime
+  installation is required.
+- Unzip `publish/FormID-Database-Manager-portable-win-x64.zip` and run `FormID Database Manager.exe` from the extracted
+  folder.
+- Supported natively on Windows x64, and on Linux via Wine/Proton running the Windows x64 portable build (native Linux
+  builds are not supported).
 - The app is unsigned, so Windows SmartScreen warnings are expected until code signing is configured.
-- Single-file publishing is intentionally not provided because the Windows App SDK single-file lane requires MSIX tooling for WinUI self-extraction validation.
-- When no database path is selected, generated databases are written under `%LOCALAPPDATA%\FormID Database Manager\Databases`.
+- When no database path is selected, generated databases are written under
+  `%LOCALAPPDATA%\FormID Database Manager\Databases`.
 
 ---
 
@@ -130,12 +122,15 @@ Runtime and distribution notes:
   - `Models/` — Data models
   - `ViewModels/` — MVVM view models
   - `Services/` — Business logic, dispatcher/file-dialog abstractions, database, plugin processing, and game detection
-- **`FormID Database Manager.WinUI/`**: Supported WinUI desktop application shell
-  - `App.xaml` / `App.xaml.cs` — WinUI application startup and resources
-  - `MainWindow.xaml` / `MainWindow.xaml.cs` — Main UI window and workflow event handlers
-  - `Services/` — WinUI dispatcher and picker implementations
-- **`FormID Database Manager.Tests/`**: Unit, integration, UI, and performance tests
-- **`FormID Database Manager.TestUtilities/`**: Shared test fixtures, mocks, and builders
+- **`FormID Database Manager.Avalonia/`**: Avalonia `12.2.2` desktop application shell
+  - `Program.cs` — Desktop entry point
+  - `App.axaml` / `App.axaml.cs` — Application startup, Fluent2 theme, and styles
+  - `MainWindow.axaml` / `MainWindow.axaml.cs` — Main UI window and workflow event handlers
+  - `Controls/` — Custom controls (`MessageBanner`)
+  - `Services/` — Avalonia dispatcher and storage-provider picker implementations
+- **`FormID Database Manager.Avalonia.Tests/`**: Headless UI, platform-service, and shell architecture tests
+- **`FormID Database Manager.Tests/`**: Unit, integration, architecture, and performance tests
+- **`FormID Database Manager.TestUtilities/`**: Shared test fixtures, fakes, mocks, and builders
 
 ---
 
@@ -160,7 +155,7 @@ modify, and distribute the code as needed.
 
 ## Acknowledgements
 
-- [Windows App SDK](https://learn.microsoft.com/windows/apps/windows-app-sdk/) for the WinUI desktop application framework.
+- [Avalonia](https://avaloniaui.net/) (`12.2.2`) for the desktop application framework.
 - [Mutagen](https://github.com/Mutagen-Modding/Mutagen) for Bethesda plugin parsing.
 
 ---
