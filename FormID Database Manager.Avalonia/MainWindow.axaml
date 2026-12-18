@@ -1,6 +1,8 @@
 <Window
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="clr-namespace:FormID_Database_Manager.Avalonia.Controls"
+    xmlns:models="clr-namespace:FormID_Database_Manager.Models;assembly=FormID Database Manager.Core"
     xmlns:vm="clr-namespace:FormID_Database_Manager.ViewModels;assembly=FormID Database Manager.Core"
     x:Class="FormID_Database_Manager.Avalonia.MainWindow"
     x:DataType="vm:MainWindowViewModel"
@@ -15,16 +17,364 @@
         x:Name="Root"
         Background="{DynamicResource ApplicationPageBackgroundThemeBrush}"
         Padding="{StaticResource WindowContentMargin}">
-        <StackPanel Spacing="2">
-            <TextBlock
-                FontSize="22"
-                FontWeight="SemiBold"
-                Text="FormID Database Manager"
-                TextWrapping="Wrap" />
-            <TextBlock
-                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                Text="Build SQLite FormID lookup databases from Bethesda plugin data."
-                TextWrapping="Wrap" />
-        </StackPanel>
+        <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="10">
+            <StackPanel Grid.Row="0" Spacing="2">
+                <TextBlock
+                    FontSize="22"
+                    FontWeight="SemiBold"
+                    Text="FormID Database Manager"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    Text="Build SQLite FormID lookup databases from Bethesda plugin data."
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Grid
+                Grid.Row="1"
+                ColumnDefinitions="136,*,Auto"
+                ColumnSpacing="8"
+                RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                RowSpacing="6">
+                <TextBlock
+                    x:Name="GameLabel"
+                    Grid.Row="0"
+                    Grid.Column="0"
+                    Classes="field-label"
+                    Text="Game" />
+                <ComboBox
+                    x:Name="GameComboBox"
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="GameComboBox"
+                    AutomationProperties.HelpText="Select the Bethesda game release used for plugin parsing."
+                    AutomationProperties.LabeledBy="{Binding #GameLabel}"
+                    ItemsSource="{Binding AvailableGames}"
+                    PlaceholderText="Select a game"
+                    SelectedItem="{Binding SelectedGame, Mode=OneWay}"
+                    SelectionChanged="GameComboBox_SelectionChanged"
+                    TabIndex="0" />
+
+                <TextBlock
+                    x:Name="GameDirectoryLabel"
+                    Grid.Row="1"
+                    Grid.Column="0"
+                    Classes="field-label"
+                    Text="Game Directory" />
+                <Grid
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    ColumnDefinitions="2*,*,Auto"
+                    ColumnSpacing="8">
+                    <TextBox
+                        x:Name="GameDirectoryTextBox"
+                        Grid.Column="0"
+                        AutomationProperties.AutomationId="GameDirectoryTextBox"
+                        AutomationProperties.HelpText="Selected game installation or data directory."
+                        AutomationProperties.LabeledBy="{Binding #GameDirectoryLabel}"
+                        Classes="path-input"
+                        IsReadOnly="True"
+                        TabIndex="1"
+                        Text="{Binding GameDirectory, Mode=OneWay}" />
+                    <ComboBox
+                        x:Name="DirectoryComboBox"
+                        Grid.Column="1"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Stretch"
+                        AutomationProperties.AutomationId="DirectoryComboBox"
+                        AutomationProperties.HelpText="Choose from installed directories detected for the selected game."
+                        AutomationProperties.Name="Detected installed directory"
+                        ItemsSource="{Binding DetectedDirectories}"
+                        PlaceholderText="Detected directories"
+                        SelectedItem="{Binding GameDirectory, Mode=OneWay}"
+                        SelectionChanged="DirectoryComboBox_SelectionChanged"
+                        TabIndex="2" />
+                    <Button
+                        x:Name="BrowseDirectoryButton"
+                        Grid.Column="2"
+                        AutomationProperties.AutomationId="BrowseDirectoryButton"
+                        AutomationProperties.HelpText="Open a folder picker for a game installation or data directory."
+                        Classes="workflow-button"
+                        Click="BrowseDirectory_Click"
+                        Content="_Browse..."
+                        TabIndex="3" />
+                </Grid>
+
+                <TextBlock
+                    x:Name="DatabasePathLabel"
+                    Grid.Row="2"
+                    Grid.Column="0"
+                    Classes="field-label"
+                    Text="Database File" />
+                <TextBox
+                    x:Name="DatabasePathTextBox"
+                    Grid.Row="2"
+                    Grid.Column="1"
+                    AutomationProperties.AutomationId="DatabasePathTextBox"
+                    AutomationProperties.HelpText="SQLite database file to create or update."
+                    AutomationProperties.LabeledBy="{Binding #DatabasePathLabel}"
+                    Classes="path-input"
+                    IsReadOnly="True"
+                    TabIndex="4"
+                    Text="{Binding DatabasePath, Mode=OneWay}" />
+                <Button
+                    x:Name="SelectDatabaseButton"
+                    Grid.Row="2"
+                    Grid.Column="2"
+                    AutomationProperties.AutomationId="SelectDatabaseButton"
+                    AutomationProperties.HelpText="Choose the SQLite database file."
+                    Classes="workflow-button"
+                    Click="OnSelectDatabase_Click"
+                    Content="Select _Database"
+                    TabIndex="5" />
+
+                <TextBlock
+                    x:Name="FormIdListPathLabel"
+                    Grid.Row="3"
+                    Grid.Column="0"
+                    Classes="field-label"
+                    Text="FormID List File" />
+                <TextBox
+                    x:Name="FormIdListPathTextBox"
+                    Grid.Row="3"
+                    Grid.Column="1"
+                    AutomationProperties.AutomationId="FormIdListPathTextBox"
+                    AutomationProperties.HelpText="Optional pipe-delimited FormID text file to import instead of scanning selected plugins."
+                    AutomationProperties.LabeledBy="{Binding #FormIdListPathLabel}"
+                    Classes="path-input"
+                    IsReadOnly="True"
+                    TabIndex="6"
+                    Text="{Binding FormIdListPath, Mode=OneWay}" />
+                <Button
+                    x:Name="SelectListFileButton"
+                    Grid.Row="3"
+                    Grid.Column="2"
+                    AutomationProperties.AutomationId="SelectListFileButton"
+                    AutomationProperties.HelpText="Choose an optional FormID text file."
+                    Classes="workflow-button"
+                    Click="OnSelectFormIdList_Click"
+                    Content="Select _List File"
+                    TabIndex="7" />
+
+                <TextBlock
+                    x:Name="PluginFilterLabel"
+                    Grid.Row="4"
+                    Grid.Column="0"
+                    Classes="field-label"
+                    Text="Filter Plugins" />
+                <TextBox
+                    x:Name="PluginFilterTextBox"
+                    Grid.Row="4"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    AutomationProperties.AutomationId="PluginFilterTextBox"
+                    AutomationProperties.HelpText="Filter the plugin list by plugin name."
+                    AutomationProperties.LabeledBy="{Binding #PluginFilterLabel}"
+                    PlaceholderText="Type to filter plugins"
+                    TabIndex="8"
+                    Text="{Binding PluginFilter, Mode=TwoWay}" />
+            </Grid>
+
+            <Grid
+                Grid.Row="2"
+                MinHeight="{StaticResource PluginListMinHeight}"
+                RowDefinitions="Auto,*"
+                RowSpacing="6">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock
+                        Classes="field-label"
+                        Text="Plugins" />
+                    <StackPanel
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <!--
+                            Select All and Select None act on the whole plugin list, including plugins the filter
+                            hides, so both buttons say so in a tooltip and to screen readers. Otherwise a filtered
+                            Select All could queue plugins the user never saw selected.
+                        -->
+                        <Button
+                            x:Name="SelectAllButton"
+                            AutomationProperties.AutomationId="SelectAllButton"
+                            AutomationProperties.HelpText="Select every plugin, including plugins hidden by the filter."
+                            Classes="workflow-button"
+                            Click="SelectAll_Click"
+                            Content="Select _All"
+                            TabIndex="10"
+                            ToolTip.Tip="Select every plugin, including plugins hidden by the filter." />
+                        <Button
+                            x:Name="SelectNoneButton"
+                            AutomationProperties.AutomationId="SelectNoneButton"
+                            AutomationProperties.HelpText="Clear every plugin selection, including plugins hidden by the filter."
+                            Classes="workflow-button"
+                            Click="SelectNone_Click"
+                            Content="Select _None"
+                            TabIndex="11"
+                            ToolTip.Tip="Clear every plugin selection, including plugins hidden by the filter." />
+                    </StackPanel>
+                </Grid>
+
+                <Border
+                    Grid.Row="1"
+                    Classes="plugin-list-border">
+                    <ListBox
+                        x:Name="PluginList"
+                        AutomationProperties.AutomationId="PluginList"
+                        AutomationProperties.HelpText="Use the arrow keys to move through plugins and Space to toggle a plugin checkbox."
+                        AutomationProperties.Name="Plugin selection list"
+                        Classes="plugin-list"
+                        GotFocus="PluginList_GotFocus"
+                        ItemContainerTheme="{StaticResource PluginListBoxItemTheme}"
+                        ItemsSource="{Binding FilteredPlugins}"
+                        KeyboardNavigation.TabNavigation="Once"
+                        TabIndex="9">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="models:PluginListItem">
+                                <CheckBox
+                                    Margin="4,2"
+                                    MinWidth="0"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    AutomationProperties.Name="{Binding Name}"
+                                    Click="PluginCheckBox_Click"
+                                    Content="{Binding Name}"
+                                    IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                    IsTabStop="False">
+                                    <CheckBox.ContentTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock
+                                                Text="{Binding}"
+                                                TextTrimming="CharacterEllipsis"
+                                                TextWrapping="NoWrap" />
+                                        </DataTemplate>
+                                    </CheckBox.ContentTemplate>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+            </Grid>
+
+            <WrapPanel
+                Grid.Row="3"
+                ItemSpacing="16"
+                LineSpacing="6"
+                Orientation="Horizontal">
+                <CheckBox
+                    x:Name="UpdateModeCheckBox"
+                    AutomationProperties.AutomationId="UpdateModeCheckBox"
+                    AutomationProperties.HelpText="Replace existing database entries for matching FormIDs."
+                    Content="Update Mode (replaces existing entries)"
+                    IsChecked="{Binding UpdateMode, Mode=TwoWay}"
+                    TabIndex="12" />
+                <CheckBox
+                    x:Name="DryRunCheckBox"
+                    AutomationProperties.AutomationId="DryRunCheckBox"
+                    AutomationProperties.HelpText="Report what processing would do without opening or writing the database."
+                    Content="Dry Run (reports without writing)"
+                    IsChecked="{Binding DryRun, Mode=TwoWay}"
+                    TabIndex="13" />
+                <CheckBox
+                    x:Name="AdvancedModeCheckBox"
+                    AutomationProperties.AutomationId="AdvancedModeCheckBox"
+                    AutomationProperties.HelpText="Include base game and DLC plugins in the plugin list."
+                    Click="AdvancedModeCheckBox_Click"
+                    Content="Show Base Game/DLC Files"
+                    IsChecked="{Binding AdvancedMode, Mode=OneWay}"
+                    TabIndex="14" />
+            </WrapPanel>
+
+            <Grid
+                Grid.Row="4"
+                ColumnDefinitions="*,Auto"
+                ColumnSpacing="12"
+                RowDefinitions="Auto,Auto"
+                RowSpacing="6">
+                <!--
+                    The status text and progress bar bind IsVisible independently rather than sharing a row or
+                    container visibility, because ProcessFormIdsButton lives in this same Grid and must stay
+                    visible in every state.
+                -->
+                <TextBlock
+                    x:Name="ProgressStatusTextBlock"
+                    Grid.Row="0"
+                    Grid.Column="0"
+                    AutomationProperties.AutomationId="ProgressStatusTextBlock"
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="Processing status"
+                    IsVisible="{Binding IsProgressVisible, Mode=OneWay}"
+                    Text="{Binding ProgressStatus, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+                <ProgressBar
+                    x:Name="ProcessingProgressBar"
+                    Grid.Row="1"
+                    Grid.Column="0"
+                    MinWidth="0"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.AutomationId="ProcessingProgressBar"
+                    AutomationProperties.HelpText="Shows current processing progress from zero to one hundred percent."
+                    AutomationProperties.Name="Processing progress"
+                    IsVisible="{Binding IsProgressVisible, Mode=OneWay}"
+                    Maximum="100"
+                    Minimum="0"
+                    Value="{Binding ProgressValue, Mode=OneWay}" />
+                <!--
+                    ProcessButtonText is owned by Core ("Process FormIDs" / "Cancel Processing") and kept free of
+                    framework-specific mnemonic markers, so the Alt+P shortcut is declared via HotKey and AccessKey here.
+                -->
+                <Button
+                    x:Name="ProcessFormIdsButton"
+                    Grid.Row="0"
+                    Grid.RowSpan="2"
+                    Grid.Column="1"
+                    AutomationProperties.AccessKey="Alt+P"
+                    AutomationProperties.AutomationId="ProcessFormIdsButton"
+                    Classes="workflow-button primary"
+                    Click="ProcessFormIds_Click"
+                    Content="{Binding ProcessButtonText, Mode=OneWay}"
+                    HotKey="Alt+P"
+                    TabIndex="15" />
+            </Grid>
+
+            <StackPanel Grid.Row="5" Margin="0,0,0,4" Spacing="8">
+                <controls:MessageBanner
+                    x:Name="ErrorMessagesInfoBar"
+                    AutomationProperties.AutomationId="ErrorMessagesInfoBar"
+                    AutomationProperties.LiveSetting="Assertive"
+                    AutomationProperties.Name="Error messages"
+                    IsClosable="True"
+                    IsOpen="{Binding HasErrorMessages, Mode=OneWay}"
+                    ItemsSource="{Binding ErrorMessages}"
+                    Severity="Error"
+                    Title="Errors" />
+
+                <controls:MessageBanner
+                    x:Name="WarningMessagesInfoBar"
+                    AutomationProperties.AutomationId="WarningMessagesInfoBar"
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="Warning messages"
+                    IsClosable="True"
+                    IsOpen="{Binding HasWarningMessages, Mode=OneWay}"
+                    ItemsSource="{Binding WarningMessages}"
+                    Severity="Warning"
+                    Title="Warnings" />
+
+                <controls:MessageBanner
+                    x:Name="InformationMessagesInfoBar"
+                    AutomationProperties.AutomationId="InformationMessagesInfoBar"
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="Information messages"
+                    IsClosable="True"
+                    IsOpen="{Binding HasInformationMessages, Mode=OneWay}"
+                    ItemsSource="{Binding InformationMessages}"
+                    Severity="Informational"
+                    Title="Information" />
+            </StackPanel>
+        </Grid>
     </Border>
 </Window>
