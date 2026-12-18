@@ -10,6 +10,3 @@ public sealed class IntegrationTestCollection;
 
 [CollectionDefinition("Performance Tests", DisableParallelization = true)]
 public sealed class PerformanceTestCollection;
-
-[CollectionDefinition("UI Tests", DisableParallelization = true)]
-public sealed class UiTestCollection;

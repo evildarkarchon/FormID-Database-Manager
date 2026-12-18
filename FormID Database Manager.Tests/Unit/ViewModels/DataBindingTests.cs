@@ -7,7 +7,7 @@ using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
 using Xunit;
 
-namespace FormID_Database_Manager.Tests.UI;
+namespace FormID_Database_Manager.Tests.Unit.ViewModels;
 
 public class DataBindingTests
 {
@@ -76,19 +76,42 @@ public class DataBindingTests
     public void PluginSelection_PropagatesChanges()
     {
         var plugin = new PluginListItem { Name = "Test.esp", IsSelected = false };
-        var raised = false;
+        var raised = 0;
 
         plugin.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PluginListItem.IsSelected))
             {
-                raised = true;
+                raised++;
             }
         };
 
         plugin.IsSelected = true;
+        plugin.IsSelected = true;
 
-        Assert.True(raised);
+        Assert.Equal(1, raised);
         Assert.True(plugin.IsSelected);
+    }
+
+    [Fact]
+    public void PluginName_PropagatesChanges()
+    {
+        var plugin = new PluginListItem { Name = "Original.esp", MembershipVersion = 3 };
+        var raised = 0;
+
+        plugin.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PluginListItem.Name))
+            {
+                raised++;
+            }
+        };
+
+        plugin.Name = "Renamed.esp";
+        plugin.Name = "Renamed.esp";
+
+        Assert.Equal(1, raised);
+        Assert.Equal("Renamed.esp", plugin.Name);
+        Assert.Equal(3, plugin.MembershipVersion);
     }
 }

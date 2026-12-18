@@ -7,7 +7,7 @@ namespace FormID_Database_Manager.Tests.Unit.Architecture;
 public class TestCollectionDefinitionTests
 {
     public static TheoryData<string> SerializedCollectionNames =>
-        ["Database Tests", "Integration Tests", "Performance Tests", "UI Tests"];
+        ["Database Tests", "Integration Tests", "Performance Tests"];
 
     [Theory]
     [MemberData(nameof(SerializedCollectionNames))]

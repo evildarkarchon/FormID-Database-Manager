@@ -38,7 +38,7 @@ public class CoreProjectBoundaryTests
     };
 
     /// <summary>
-    ///     Verifies that the solution contains the UI-neutral core project required by the WinUI migration.
+    ///     Verifies that the solution contains the UI-neutral core project shared by desktop shells.
     /// </summary>
     [Fact]
     public void Solution_IncludesCoreProject()
@@ -55,40 +55,108 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies that the core project remains free of legacy desktop UI package and source dependencies.
+    ///     Verifies that Core remains free of desktop UI framework dependencies across Avalonia, WinUI, WPF, and
+    ///     WinForms in its project file, source imports, and compiled assembly references (ADR-0017).
     /// </summary>
     [Fact]
-    public void CoreProject_DoesNotReferenceLegacyDesktopUi()
+    public void CoreProject_RemainsFreeOfDesktopUiDependencies()
     {
         var coreProjectDirectory = GetCoreProjectDirectory();
         var projectPath = Path.Combine(coreProjectDirectory, "FormID Database Manager.Core.csproj");
-        var legacyDesktopPackagePrefix = string.Concat("Ava", "lonia");
+        string[] forbiddenDesktopUiPrefixes =
+        [
+            "Avalonia",
+            "Microsoft.WindowsAppSDK",
+            "Microsoft.UI",
+            "PresentationFramework",
+            "System.Windows",
+            "System.Windows.Forms"
+        ];
 
         Assert.True(File.Exists(projectPath), $"Core project file was not found at {projectPath}.");
 
         var project = XDocument.Load(projectPath);
         var packageReferences = project
             .Descendants("PackageReference")
-            .Select(element => element.Attribute("Include")?.Value ?? string.Empty);
+            .Select(static element => element.Attribute("Include")?.Value ?? string.Empty)
+            .ToArray();
+        var frameworkReferences = project
+            .Descendants("FrameworkReference")
+            .Select(static element => element.Attribute("Include")?.Value ?? string.Empty)
+            .ToArray();
+        var assemblyReferences = project
+            .Descendants("Reference")
+            .Select(static element => (element.Attribute("Include")?.Value ?? string.Empty).Split(',')[0].Trim())
+            .ToArray();
+        var projectReferences = project
+            .Descendants("ProjectReference")
+            .Select(static element => element.Attribute("Include")?.Value ?? string.Empty)
+            .ToArray();
 
-        Assert.DoesNotContain(packageReferences, packageName =>
-            packageName.Contains(legacyDesktopPackagePrefix, StringComparison.OrdinalIgnoreCase));
+        // Guards the guard: Core's own non-UI package list must be readable so the checks below cannot pass vacuously.
+        Assert.Contains("CommunityToolkit.Mvvm", packageReferences, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var reference in packageReferences.Concat(frameworkReferences).Concat(assemblyReferences))
+        {
+            Assert.DoesNotContain(
+                forbiddenDesktopUiPrefixes,
+                prefix => MatchesNamespaceOrAssemblyPrefix(reference, prefix));
+        }
+
+        foreach (var projectReference in projectReferences)
+        {
+            Assert.DoesNotContain(
+                forbiddenDesktopUiPrefixes.Append("WinUI"),
+                forbidden => projectReference.Contains(forbidden, StringComparison.OrdinalIgnoreCase));
+        }
+
+        foreach (var uiPropertyName in new[] { "UseWPF", "UseWindowsForms" })
+        {
+            Assert.DoesNotContain(
+                project.Descendants(uiPropertyName),
+                static element => string.Equals(element.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+        }
 
         var sourceFiles = Directory.EnumerateFiles(coreProjectDirectory, "*.cs", SearchOption.AllDirectories)
-            .Where(path => !IsBuildOutput(path));
+            .Where(path => !IsBuildOutput(path))
+            .ToArray();
+        Assert.NotEmpty(sourceFiles);
+
+        var usingDirectiveRegex = new Regex(
+            @"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global::)?(?<target>[A-Za-z_][\w.]*)\s*;",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
         foreach (var sourceFile in sourceFiles)
         {
             var source = File.ReadAllText(sourceFile);
-            Assert.DoesNotContain(string.Concat("using ", legacyDesktopPackagePrefix), source,
-                StringComparison.Ordinal);
+            foreach (Match match in usingDirectiveRegex.Matches(source))
+            {
+                var target = match.Groups["target"].Value;
+                Assert.DoesNotContain(
+                    forbiddenDesktopUiPrefixes,
+                    prefix => MatchesNamespaceOrAssemblyPrefix(target, prefix));
+            }
+        }
+
+        var referencedAssemblyNames = typeof(UserWorkflow).Assembly
+            .GetReferencedAssemblies()
+            .Select(static assemblyName => assemblyName.Name ?? string.Empty)
+            .ToArray();
+
+        // Guards the guard: Core must report its compiled references before we assert none are desktop UI assemblies.
+        Assert.Contains("CommunityToolkit.Mvvm", referencedAssemblyNames, StringComparer.OrdinalIgnoreCase);
+        foreach (var assemblyName in referencedAssemblyNames)
+        {
+            Assert.DoesNotContain(
+                forbiddenDesktopUiPrefixes,
+                prefix => MatchesNamespaceOrAssemblyPrefix(assemblyName, prefix));
         }
     }
 
     /// <summary>
-    ///     Verifies that Core's <c>public</c> surface is the exact closed set of seven types the WinUI shell needs and
-    ///     that Core grants <c>InternalsVisibleTo</c> only to the test project, letting the compiler enforce the
-    ///     Core-to-WinUI seam (ADR-0017).
+    ///     Verifies that Core's <c>public</c> surface is the exact closed set of seven types desktop shells need and
+    ///     that Core grants <c>InternalsVisibleTo</c> only to test assemblies (never to any production shell), letting
+    ///     the compiler enforce the Core-to-shell seam (ADR-0017).
     /// </summary>
     [Fact]
     public void CoreProject_PublicSurfaceAndInternalsVisibleTo_EnforceShellSeam()
@@ -124,13 +192,18 @@ public class CoreProjectBoundaryTests
             .OrderBy(static assemblyName => assemblyName, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["FormID Database Manager.Tests"], projectInternalsVisibleTo);
-        Assert.Equal(["FormID Database Manager.Tests"], assemblyInternalsVisibleTo);
+        string[] expectedInternalsVisibleTo =
+        [
+            "FormID Database Manager.TestUtilities",
+            "FormID Database Manager.Tests"
+        ];
+        Assert.Equal(expectedInternalsVisibleTo, projectInternalsVisibleTo);
+        Assert.Equal(expectedInternalsVisibleTo, assemblyInternalsVisibleTo);
     }
 
     /// <summary>
-    ///     Verifies that WinUI can only read the complete Game Context projection, its stable directory collection, and
-    ///     the Workflow Activity channel derived from the two projected activity facts.
+    ///     Verifies that desktop shells can only read the complete Game Context projection, its stable directory
+    ///     collection, and the Workflow Activity channel derived from the two projected activity facts.
     /// </summary>
     /// <param name="propertyName">The projected property whose public shape is verified.</param>
     /// <remarks>
@@ -164,6 +237,47 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
+    ///     Verifies that consumer-bound <see cref="PluginListItem" /> properties expose public getters without
+    ///     consumer-accessible setters, so compiled bindings reject accidental two-way writes at compile time while
+    ///     preserving <see cref="PluginListItem.MembershipVersion" />'s <c>init</c>-only contract (ADR-0017).
+    /// </summary>
+    /// <param name="propertyName">The projected item property whose public shape is verified.</param>
+    [Theory]
+    [InlineData(nameof(PluginListItem.Name))]
+    [InlineData(nameof(PluginListItem.IsSelected))]
+    public void PluginListItemProjectedProperties_PublicContract_ExposeGettersWithoutConsumerAccessibleSetters(
+        string propertyName)
+    {
+        var property = Assert.Single(
+            typeof(PluginListItem).GetProperties(),
+            candidate => candidate.Name == propertyName);
+
+        Assert.NotNull(property.GetMethod);
+        Assert.True(property.GetMethod.IsPublic);
+        // Internal setters let Core and test assemblies project items while desktop shells can only read them.
+        Assert.True(property.SetMethod is null or { IsPublic: false });
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="PluginListItem.MembershipVersion" /> keeps its public <c>long</c> getter and
+    ///     <c>init</c>-only setter (ADR-0017).
+    /// </summary>
+    [Fact]
+    public void PluginListItemMembershipVersion_PublicContract_PreservesInitOnlyLongProperty()
+    {
+        var property = Assert.Single(
+            typeof(PluginListItem).GetProperties(),
+            candidate => candidate.Name == nameof(PluginListItem.MembershipVersion));
+
+        Assert.Equal(typeof(long), property.PropertyType);
+        Assert.NotNull(property.GetMethod);
+        Assert.True(property.GetMethod.IsPublic);
+        Assert.NotNull(property.SetMethod);
+        Assert.True(property.SetMethod.IsPublic);
+        Assert.Contains(typeof(IsExternalInit), property.SetMethod.ReturnParameter.GetRequiredCustomModifiers());
+    }
+
+    /// <summary>
     ///     Verifies that each Message List is exposed as a read-only collection, so no consumer can append to, clear, or
     ///     replace it except through the ViewModel's Message List operations (ADR-0014).
     /// </summary>
@@ -188,10 +302,8 @@ public class CoreProjectBoundaryTests
     public void ProductionSources_SqliteOwnership_RemainsInsideFormIdRecordStore()
     {
         var repositoryRoot = FindRepositoryRoot();
-        var coreProjectDirectory = GetCoreProjectDirectory();
-        var winUiProjectDirectory = Path.Combine(repositoryRoot, "FormID Database Manager.WinUI");
 
-        var productionSqliteOwners = new[] { coreProjectDirectory, winUiProjectDirectory }
+        var productionSqliteOwners = GetProductionProjectDirectories(repositoryRoot)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
             .Where(path => !IsBuildOutput(path))
             .Where(path => File.ReadAllText(path).Contains("Microsoft.Data.Sqlite", StringComparison.Ordinal))
@@ -586,19 +698,15 @@ public class CoreProjectBoundaryTests
     public void ProductionSources_PluginListSourceCreation_HappensOnlyInTheGameContext()
     {
         var repositoryRoot = FindRepositoryRoot();
-        var sourceCreators = new[]
-            {
-                GetCoreProjectDirectory(),
-                Path.Combine(repositoryRoot, "FormID Database Manager.WinUI")
-            }
+        var sourceCreators = GetProductionProjectDirectories(repositoryRoot)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
             .Where(path => !IsBuildOutput(path))
             .Where(path => File.ReadAllText(path).Contains("PluginListSource.Create(", StringComparison.Ordinal))
-            .Select(path => Path.GetFileName(path))
-            .OrderBy(static fileName => fileName, StringComparer.Ordinal)
+            .Select(path => Path.GetRelativePath(repositoryRoot, path))
+            .OrderBy(static path => path, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["GameContext.cs"], sourceCreators);
+        Assert.Equal([Path.Combine("FormID Database Manager.Core", "Services", "GameContext.cs")], sourceCreators);
     }
 
     /// <summary>
@@ -708,15 +816,11 @@ public class CoreProjectBoundaryTests
             .GetTypes()
             .Where(type => !type.IsAbstract && typeof(IFormIdTextIngestion).IsAssignableFrom(type))
             .ToArray();
-        var constructingSources = new[]
-            {
-                coreProjectDirectory,
-                Path.Combine(repositoryRoot, "FormID Database Manager.WinUI")
-            }
+        var constructingSources = GetProductionProjectDirectories(repositoryRoot)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
             .Where(path => !IsBuildOutput(path))
             .Where(path => File.ReadAllText(path).Contains("new FormIdTextIngestion(", StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(coreProjectDirectory, path))
+            .Select(path => Path.GetRelativePath(repositoryRoot, path))
             .OrderBy(static path => path, StringComparer.Ordinal)
             .ToArray();
         var processingRunSource =
@@ -726,7 +830,10 @@ public class CoreProjectBoundaryTests
         // ProcessingRun.cs constructs it only in the parameterless constructor tests use; production composes the
         // executor in UserWorkflow.Create.
         Assert.Equal(
-            [Path.Combine("Services", "ProcessingRun.cs"), Path.Combine("Services", "UserWorkflow.cs")],
+            [
+                Path.Combine("FormID Database Manager.Core", "Services", "ProcessingRun.cs"),
+                Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")
+            ],
             constructingSources);
         Assert.All(
             ["FileInfo", "FileStream", "StreamReader"],
@@ -797,6 +904,54 @@ public class CoreProjectBoundaryTests
                    StringComparison.OrdinalIgnoreCase)
                || path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}",
                    StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool MatchesNamespaceOrAssemblyPrefix(string candidate, string prefix)
+    {
+        return candidate.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+               || candidate.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     Discovers every production project directory declared in <c>FormID Database Manager.slnx</c>, excluding
+    ///     <c>*.Tests</c> and <c>*.TestUtilities</c> projects, so ownership scans automatically cover every desktop shell
+    ///     alongside Core (ADR-0017).
+    /// </summary>
+    /// <param name="repositoryRoot">The repository root directory containing the solution file.</param>
+    /// <returns>The normalized full directory paths of all production projects declared in the solution.</returns>
+    private static string[] GetProductionProjectDirectories(string repositoryRoot)
+    {
+        var solutionPath = Path.Combine(repositoryRoot, "FormID Database Manager.slnx");
+        var solution = XDocument.Load(solutionPath);
+        var coreProjectDirectory = Path.GetFullPath(GetCoreProjectDirectory());
+
+        var productionDirectories = solution
+            .Descendants("Project")
+            .Select(static element => element.Attribute("Path")?.Value)
+            .Where(static path => !string.IsNullOrWhiteSpace(path))
+            .Select(static path => path!)
+            .Where(static path =>
+            {
+                var projectName = Path.GetFileNameWithoutExtension(path);
+                return !projectName.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase)
+                       && !projectName.EndsWith(".TestUtilities", StringComparison.OrdinalIgnoreCase);
+            })
+            .Select(path => Path.GetFullPath(Path.Combine(repositoryRoot, Path.GetDirectoryName(path)!)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static directory => directory, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Contains(
+            productionDirectories,
+            directory => string.Equals(directory, coreProjectDirectory, StringComparison.OrdinalIgnoreCase));
+        Assert.True(
+            productionDirectories.Length >= 2,
+            $"Expected Core plus at least one desktop shell in {solutionPath}, but found {productionDirectories.Length}.");
+        Assert.All(productionDirectories, directory => Assert.True(
+            Directory.Exists(directory),
+            $"Production project directory declared in {solutionPath} was not found at {directory}."));
+
+        return productionDirectories;
     }
 
     private static string GetCoreProjectDirectory()

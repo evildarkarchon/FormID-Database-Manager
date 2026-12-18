@@ -1,7 +1,7 @@
 using FormID_Database_Manager.Services;
 using Mutagen.Bethesda;
 
-namespace FormID_Database_Manager.Tests.Fakes;
+namespace FormID_Database_Manager.TestUtilities.Fakes;
 
 /// <summary>
 ///     A scripted Game Load Orders fake that lets a test drive a real Plugin List into any of its states, because only
@@ -10,8 +10,8 @@ namespace FormID_Database_Manager.Tests.Fakes;
 /// <remarks>
 ///     Each discovery consumes the next scripted step: completes, held, fails, cancels or faults (see
 ///     <see cref="ScriptedDiscovery" />). A <see cref="Fixed" /> script repeats one completed result for every discovery.
-///     Selected-Plugin preparation is rejected, as in every Plugin List stub. The fake lives in this test project, not in the test utilities project, because Plugin List and
-///     its states are Core internals that only this project can see.
+///     Selected-Plugin preparation is rejected, as in every Plugin List stub. Shared in <c>TestUtilities</c> via Core's
+///     test-only <c>InternalsVisibleTo</c> allowlist (ADR-0017) so both Core and desktop shell test suites reuse it.
 /// </remarks>
 internal sealed class ScriptedGameLoadOrders : PluginListGameLoadOrdersStub
 {
