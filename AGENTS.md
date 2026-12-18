@@ -8,7 +8,6 @@ Repository-specific instructions for coding agents. Use `README.md` for the prod
   and call out any proposed conflict with an accepted ADR.
 - For Mutagen APIs, consult `docs/mutagen/` first. Fall back to the read-only `Mutagen/` submodule only when those
   generated docs are insufficient; production references Mutagen through NuGet.
-- `docs/WinUI-Migration-Plan.md` is a historical checkpoint. Do not update it or treat it as current architecture.
 
 ## Build and test
 
@@ -17,7 +16,6 @@ The solution uses `.slnx`, paths contain spaces, and the supported build host is
 
 ```powershell
 # Match the CI build sequence.
-dotnet build "FormID Database Manager.WinUI\FormID Database Manager.WinUI.csproj" -p:Platform=x64
 dotnet build "FormID Database Manager.slnx"
 
 # Run the non-performance Core test suite and the Avalonia headless test suite.
@@ -35,7 +33,7 @@ renaming Core members or changing project boundaries. In particular:
 
 - Core's `public` surface is the compiler-enforced Core-to-shell seam (ADR-0017). Core grants `InternalsVisibleTo`
   strictly to the three test assemblies (`FormID Database Manager.Avalonia.Tests`, `FormID Database Manager.Tests`,
-  and `FormID Database Manager.TestUtilities`) — never to WinUI or Avalonia. Its exact closed set of 7 `public` types
+  and `FormID Database Manager.TestUtilities`) — never to the Avalonia desktop shell. Its exact closed set of 7 `public` types
   (`UserWorkflow`, `MainWindowViewModel`, `PluginListItem`, `IThreadDispatcher`, `IFileDialogService`,
   `FileDialogResult`, and `FileDialogResultKind`) is pinned by reflection and `.csproj` inspection, and
   `PluginListItem.Name` and `PluginListItem.IsSelected` use `internal set` so desktop shells can only read them
@@ -61,7 +59,7 @@ renaming Core members or changing project boundaries. In particular:
   `ProcessingRunOutcome`; `ProcessingRunPresentation` renders both, along with refusals, failures, and the starting
   and cancellation-requested facts, and `UnresolvableMasterException` is not caught in `UserWorkflow.cs`,
   `ProcessingRunControl.cs`, or `ViewModelProcessingRunControlSink.cs`.
-- `UserWorkflow.Create` is the only production composition. Each desktop shell (WinUI or Avalonia) supplies the
+- `UserWorkflow.Create` is the only production composition. The Avalonia desktop shell supplies the
   ViewModel, thread dispatcher, and file dialog adapter and constructs no Core collaborator. `UserWorkflow` exposes the
   complete shell command set (including `SetAdvancedMode(bool)`) and `ReportUnexpectedError(Exception)`, keeping
   `MessageList` and `MainWindowViewModel.AddMessage` `internal` (ADR-0014, ADR-0017). `UserWorkflow` owns the
@@ -122,7 +120,7 @@ renaming Core members or changing project boundaries. In particular:
 - Tests must not depend on an installed game. Supply an in-memory `IGameInstallationProbe`.
 - Name tests `MethodName_StateUnderTest_ExpectedBehavior`.
 - Database, Integration, and Performance test collections in `FormID Database Manager.Tests` run without
-  parallelization, and `FormID Database Manager.Avalonia.Tests` disables parallelization at the assembly level
+  parallelization, and headless UI tests run non-parallel in `FormID Database Manager.Avalonia.Tests`
   (`DisableTestParallelization = true`); other tests may run in parallel.
 - Follow `.editorconfig`. Do not normalize line endings or react to Git's LF/CRLF warning unless an actual tool or test
   fails because of exact line endings.
