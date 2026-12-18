@@ -1,0 +1,30 @@
+<Window
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="clr-namespace:FormID_Database_Manager.ViewModels;assembly=FormID Database Manager.Core"
+    x:Class="FormID_Database_Manager.Avalonia.MainWindow"
+    x:DataType="vm:MainWindowViewModel"
+    Title="FormID Database Manager"
+    ExtendClientAreaToDecorationsHint="False"
+    WindowState="Maximized"
+    Width="1100"
+    Height="760"
+    MinWidth="640"
+    MinHeight="480">
+    <Border
+        x:Name="Root"
+        Background="{DynamicResource ApplicationPageBackgroundThemeBrush}"
+        Padding="{StaticResource WindowContentMargin}">
+        <StackPanel Spacing="2">
+            <TextBlock
+                FontSize="22"
+                FontWeight="SemiBold"
+                Text="FormID Database Manager"
+                TextWrapping="Wrap" />
+            <TextBlock
+                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                Text="Build SQLite FormID lookup databases from Bethesda plugin data."
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Border>
+</Window>

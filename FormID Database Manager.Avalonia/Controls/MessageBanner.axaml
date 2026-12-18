@@ -1,0 +1,116 @@
+<UserControl
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="clr-namespace:FormID_Database_Manager.Avalonia.Controls"
+    x:Class="FormID_Database_Manager.Avalonia.Controls.MessageBanner"
+    x:Name="BannerRoot"
+    x:DataType="controls:MessageBanner">
+    <UserControl.Resources>
+        <!-- Inline vector glyphs avoid Windows-specific icon fonts for Wine/Proton resilience. -->
+        <StreamGeometry x:Key="InformationalSeverityIconGeometry">M8,1 A7,7 0 1,0 8,15 A7,7 0 1,0 8,1 Z M8,4.25 A0.85,0.85 0 1,1 8,5.95 A0.85,0.85 0 1,1 8,4.25 Z M7.25,7 L8.75,7 L8.75,11.75 L7.25,11.75 Z</StreamGeometry>
+        <StreamGeometry x:Key="WarningSeverityIconGeometry">M8,1.5 L14.8,13.5 C15.1,14.05 14.7,14.75 14.05,14.75 L1.95,14.75 C1.3,14.75 0.9,14.05 1.2,13.5 L8,1.5 Z M7.25,5.5 L7.25,10 L8.75,10 L8.75,5.5 Z M7.25,11.25 L7.25,12.75 L8.75,12.75 L8.75,11.25 Z</StreamGeometry>
+        <StreamGeometry x:Key="ErrorSeverityIconGeometry">M8,1 A7,7 0 1,0 8,15 A7,7 0 1,0 8,1 Z M5.3,4.24 L8,6.94 L10.7,4.24 L11.76,5.3 L9.06,8 L11.76,10.7 L10.7,11.76 L8,9.06 L5.3,11.76 L4.24,10.7 L6.94,8 L4.24,5.3 Z</StreamGeometry>
+        <StreamGeometry x:Key="CloseIconGeometry">M2.22,2.22 L3.28,1.16 L8,5.88 L12.72,1.16 L13.78,2.22 L9.06,6.94 L13.78,11.66 L12.72,12.72 L8,8 L3.28,12.72 L2.22,11.66 L6.94,6.94 Z</StreamGeometry>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="controls|MessageBanner:informational Border#BannerBorder">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorAttentionBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorAttentionBrush}" />
+        </Style>
+        <Style Selector="controls|MessageBanner:informational PathIcon#SeverityIcon">
+            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorAttentionBrush}" />
+            <Setter Property="Data" Value="{StaticResource InformationalSeverityIconGeometry}" />
+        </Style>
+
+        <Style Selector="controls|MessageBanner:warning Border#BannerBorder">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCautionBrush}" />
+        </Style>
+        <Style Selector="controls|MessageBanner:warning PathIcon#SeverityIcon">
+            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+            <Setter Property="Data" Value="{StaticResource WarningSeverityIconGeometry}" />
+        </Style>
+
+        <Style Selector="controls|MessageBanner:error Border#BannerBorder">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+        </Style>
+        <Style Selector="controls|MessageBanner:error PathIcon#SeverityIcon">
+            <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Data" Value="{StaticResource ErrorSeverityIconGeometry}" />
+        </Style>
+
+        <Style Selector="Button.banner-close-button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.banner-close-button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="Button.banner-close-button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border
+        x:Name="BannerBorder"
+        BorderThickness="1"
+        CornerRadius="4"
+        Padding="12,10,8,2">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <PathIcon
+                x:Name="SeverityIcon"
+                Grid.Column="0"
+                Width="16"
+                Height="16"
+                Margin="0,2,0,0"
+                VerticalAlignment="Top"
+                AutomationProperties.AccessibilityView="Raw" />
+
+            <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock
+                    x:Name="TitleTextBlock"
+                    FontWeight="SemiBold"
+                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                    Text="{Binding #BannerRoot.Title}"
+                    TextWrapping="Wrap" />
+
+                <ItemsControl
+                    x:Name="MessagesItemsControl"
+                    Margin="0,0,0,8"
+                    ItemsSource="{Binding #BannerRoot.ItemsSource}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <TextBlock
+                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                Text="{Binding}"
+                                TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <Button
+                x:Name="CloseButton"
+                Grid.Column="2"
+                Classes="banner-close-button"
+                Click="CloseButton_Click"
+                IsVisible="{Binding #BannerRoot.IsClosable}">
+                <PathIcon
+                    Width="12"
+                    Height="12"
+                    Data="{StaticResource CloseIconGeometry}"
+                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                    AutomationProperties.AccessibilityView="Raw" />
+            </Button>
+        </Grid>
+    </Border>
+</UserControl>
