@@ -34,9 +34,6 @@ jobs:
       - name: Restore
         run: dotnet restore "FormID Database Manager.slnx"
 
-      - name: Build WinUI project
-        run: dotnet build "FormID Database Manager.WinUI\FormID Database Manager.WinUI.csproj" --configuration Release -p:Platform=x64 --no-restore
-
       - name: Build solution
         run: dotnet build "FormID Database Manager.slnx" --configuration Release --no-restore
 
@@ -45,6 +42,11 @@ jobs:
           dotnet test "FormID Database Manager.Tests" --configuration Release
           --filter "Category!=ManualPerformance&Category!=PerformanceRegression&Category!=LoadTest&Category!=StressTest"
           --logger "trx;LogFileName=test-results.trx"
+
+      - name: Test Avalonia headless
+        run: >
+          dotnet test "FormID Database Manager.Avalonia.Tests" --configuration Release
+          --logger "trx;LogFileName=avalonia-test-results.trx"
 
       - name: Publish portable
         shell: pwsh

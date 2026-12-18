@@ -12,10 +12,6 @@ namespace FormID_Database_Manager.TestUtilities.Builders;
 ///     Detection reads the file system only through its probe, so a layout is all a test needs: the caller feeds the
 ///     built <see cref="GameDetectionLayout" /> to an in-memory probe and lets the real rules run. Nothing here touches
 ///     the file system, which is why the default game root deliberately names a place that does not exist.
-///     <para>
-///     The builder produces a layout rather than a probe because the probe port is <c>internal</c> to Core and this
-///     assembly is not named in Core's <c>InternalsVisibleTo</c>.
-///     </para>
 /// </remarks>
 public class GameDetectionBuilder
 {

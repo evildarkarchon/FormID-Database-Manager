@@ -87,9 +87,10 @@ public async Task MyMethod_CancelsCleanly_WhenTokenSignaled()
 ### 4. Substituting collaborators
 
 `GameInstallations` has no interface to mock — tests substitute its probe instead and let the real detection and
-location rules run against a declared layout (ADR-0002). `InMemoryGameInstallationProbe` lives in the Tests project
-rather than in TestUtilities, because `IGameInstallationProbe` is `internal` to Core and TestUtilities is not named in
-`InternalsVisibleTo`.
+location rules run against a declared layout (ADR-0002). `InMemoryGameInstallationProbe` (alongside
+`ScriptedGameLoadOrders` and `RecordingProcessingRunExecutor`) lives in `FormID Database Manager.TestUtilities`,
+because Core grants test-only `InternalsVisibleTo` to `FormID Database Manager.TestUtilities`,
+`FormID Database Manager.Tests`, and `FormID Database Manager.Avalonia.Tests` (ADR-0017).
 
 ```csharp
 var probe = new InMemoryGameInstallationProbe()
@@ -107,17 +108,33 @@ Store test data in the appropriate directories:
 
 ### 6. UI Testing with Avalonia.Headless
 
-Always use the `[AvaloniaFact]` attribute for UI tests:
+Headless UI tests live in `FormID Database Manager.Avalonia.Tests` using Avalonia 12 + xUnit v3. Assembly attributes
+configure the headless application (`UseHeadlessDrawing = true`), `[assembly: AvaloniaTestFramework]`,
+`[assembly: AvaloniaTestIsolation(AvaloniaTestIsolationLevel.PerTest)]`, and non-parallel execution, so individual test
+methods use plain `[Fact]` / `[Theory]` attributes and construct `MainWindow` through its `internal` test constructor:
 
 ```csharp
-[AvaloniaFact]
-public void Control_BehavesCorrectly_UnderCondition()
+[Fact]
+public void ProcessFormIdsButton_InitialState_ShowsExpectedCaption()
 {
-    var window = new MainWindow();
-    var control = window.FindControl<Button>("ProcessButton");
-    
+    var dispatcher = new AvaloniaThreadDispatcher(Dispatcher.UIThread);
+    var viewModel = new MainWindowViewModel(dispatcher);
+    using var pluginList = new PluginList(ScriptedGameLoadOrders.Fixed());
+    using var workflow = new UserWorkflow(
+        viewModel,
+        dispatcher,
+        fileDialogService,
+        new GameInstallations(new InMemoryGameInstallationProbe()),
+        pluginList,
+        new RecordingProcessingRunExecutor(),
+        defaultDatabaseRoot: null);
+    using var window = new MainWindow(viewModel, workflow);
+    window.Show();
+
+    var control = window.FindControl<Button>("ProcessFormIdsButton");
+
     Assert.NotNull(control);
-    Assert.True(control.IsEnabled);
+    Assert.Equal("Process FormIDs", control.Content);
 }
 ```
 
@@ -158,14 +175,13 @@ public async Task ProcessManyPlugins_HandlesLoadEfficiently()
 
 ### 8. Test Collections and Parallelization
 
-Use appropriate test collections to control parallelization:
+Use appropriate test collections in `FormID Database Manager.Tests` to control parallelization. Headless UI tests in
+`FormID Database Manager.Avalonia.Tests` disable parallelization at the assembly level via
+`[assembly: CollectionBehavior(DisableTestParallelization = true)]`.
 
 ```csharp
 [Collection("Database Tests")] // Sequential execution
 public class DatabaseIntensiveTest { }
-
-[Collection("UI Tests")] // Sequential execution
-public class UITest { }
 
 // Unit tests run in parallel by default (no collection attribute)
 public class FastUnitTest { }

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using FormID_Database_Manager.Services;
 using Mutagen.Bethesda;
 
-namespace FormID_Database_Manager.Tests.Fakes;
+namespace FormID_Database_Manager.TestUtilities.Fakes;
 
 /// <summary>
 ///     Supplies the Game Load Orders role used by Plugin List tests while rejecting unexpected preparation calls.
