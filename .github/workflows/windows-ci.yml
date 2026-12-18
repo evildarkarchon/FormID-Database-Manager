@@ -46,12 +46,27 @@ jobs:
           --filter "Category!=ManualPerformance&Category!=PerformanceRegression&Category!=LoadTest&Category!=StressTest"
           --logger "trx;LogFileName=test-results.trx"
 
-      - name: Publish portable
-        shell: pwsh
-        run: ./scripts/publish-portable.ps1 -Configuration Release
+      - name: Test Avalonia headless
+        run: >
+          dotnet test "FormID Database Manager.Avalonia.Tests" --configuration Release
+          --logger "trx;LogFileName=avalonia-test-results.trx"
 
-      - name: Upload portable artifact
+      - name: Publish portable (WinUI)
+        shell: pwsh
+        run: ./scripts/publish-portable.ps1 -Configuration Release -Shell WinUI
+
+      - name: Upload portable artifact (WinUI)
         uses: actions/upload-artifact@v4
         with:
           name: portable-win-x64
           path: publish/FormID-Database-Manager-portable-win-x64.zip
+
+      - name: Publish portable (Avalonia)
+        shell: pwsh
+        run: ./scripts/publish-portable.ps1 -Configuration Release -Shell Avalonia -OutputPath publish/FormID-Database-Manager-avalonia-portable-win-x64.zip
+
+      - name: Upload portable artifact (Avalonia)
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-avalonia-win-x64
+          path: publish/FormID-Database-Manager-avalonia-portable-win-x64.zip
