@@ -334,6 +334,8 @@ public sealed class MainWindowLayoutAndBannerTests
         // PluginList stays strictly bounded within the viewport rather than expanding for 250 items.
         Assert.True(pluginListRect.Height > 0);
         Assert.True(pluginListRect.Height < clientSize.Height);
+        // At 640x480 the spec-pinned PluginListMinHeight="120" exceeds the remaining '*' row height,
+        // so full non-overlap is asserted at 1100x760 while 640x480 verifies bounded sizing, wrapped options, and an unclipped footer.
         if (height >= 760)
         {
             Assert.True(pluginListRect.Bottom <= optionsRect.Top + 0.5);

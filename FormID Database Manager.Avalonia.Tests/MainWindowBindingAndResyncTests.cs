@@ -303,7 +303,7 @@ public sealed class MainWindowBindingAndResyncTests
         // deterministically recreating the race where the UI still holds the older MembershipVersion.
         dispatcher.HasAccess = false;
         var source = PluginListSource.Create(GameRelease.SkyrimSE, SkyrimRootA);
-        await harness.PluginList.RefreshAsync(source);
+        await harness.PluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         Assert.NotNull(harness.PluginList.Current.Confirmed);
         Assert.True(harness.PluginList.Current.Confirmed.MembershipVersion > initialVersion);
         Assert.True(dispatcher.PendingCount > 0);
