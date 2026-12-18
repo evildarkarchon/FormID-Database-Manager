@@ -34,6 +34,11 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
 - **No `InternalsVisibleTo` for WinUI.** `FormID Database Manager.Core.csproj` removes
   `<InternalsVisibleTo Include="FormID Database Manager.WinUI" />` and keeps `InternalsVisibleTo` only for
   `FormID Database Manager.Tests`.
+
+  > *Amended (2026-12-17):* Generalized to zero `InternalsVisibleTo` for any production desktop shell (`WinUI` or
+  > `Avalonia`); Core grants `InternalsVisibleTo` strictly to the three test assemblies
+  > (`FormID Database Manager.Avalonia.Tests`, `FormID Database Manager.Tests`, `FormID Database Manager.TestUtilities`).
+  > See the 2026-12-17 amendment below.
 - **Closed 7-type public surface.** All 24 non-shell pipeline and storage types in Core become `internal`. Core's
   entire public surface is the exact 7 types a desktop shell needs:
   - `UserWorkflow` (composition root via `UserWorkflow.Create`, disposal, and shell commands);
@@ -41,6 +46,9 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
   - `IThreadDispatcher`, `IFileDialogService`, `FileDialogResult`, and `FileDialogResultKind` (platform adapters).
 
   `Mutagen.Bethesda.GameRelease` remains the only external domain type crossing public signatures.
+
+  > *Amended (2026-12-17):* `PluginListItem.Name` and `PluginListItem.IsSelected` are tightened to `internal set`,
+  > making `PluginListItem` consumer-read-only alongside `MainWindowViewModel`'s projected properties.
 - **Complete shell command set on `UserWorkflow`.**
   - `SelectGameReleaseAsync(GameRelease?)`, `SelectDetectedDirectoryAsync(string?)`, and
     `SetPluginSelection(long, string, bool)` become `public`.
@@ -62,6 +70,10 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
     work.
   - `QueuedThreadDispatcher`, `QueuedThreadDispatcherTests`, and the unreferenced `ImmediateThreadDispatcher` are
     deleted. `UserWorkflowTests` switches its single queued-dispatcher test to `RecordingThreadDispatcher`.
+
+  > *Amended (2026-12-17):* `AvaloniaThreadDispatcher` implements `IThreadDispatcher` directly over
+  > `Avalonia.Threading.Dispatcher` and adopts Avalonia's native post-shutdown silent-abort behavior on `Post(Action)`
+  > instead of throwing. See the 2026-12-17 amendment below.
 - **Architecture tests guard live structural invariants, not retired tombstones.**
   - A reflection test pins Core's exact closed set of 7 `public` types and verifies Core grants `InternalsVisibleTo`
     only to `FormID Database Manager.Tests`, replacing the WinUI composition/collaborator regex denylists.
@@ -78,6 +90,11 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
   - Historical retired-type/retired-sentence tombstones and formatting-coupled text pins (such as the
     brace-indentation scan on `UserWorkflow.Dispose`, local-variable/declaration-syntax greps, and retired Phase 3/5
     placeholder checks) are pruned, while live reflection guards and WinUI XAML/platform source checks remain.
+
+  > *Amended (2026-12-17):* `CoreProjectBoundaryTests` broadens Core UI-neutrality to Avalonia/WinUI/WPF/WinForms,
+  > pins the three test-only `InternalsVisibleTo` assemblies and `PluginListItem`'s non-public setters, and discovers
+  > production projects from `FormID Database Manager.slnx`; `WinUiPlatformServiceSourceTests` is replaced by live
+  > headless/runtime tests plus `AvaloniaShellArchitectureTests` at WinUI cutover.
 
 ## Considered options
 
@@ -111,3 +128,48 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
 - ADR-0013 and ADR-0014's notes that WinUI keeps `InternalsVisibleTo` are superseded by this ADR; `AGENTS.md` updates
   its enforced-boundaries section accordingly.
 - This ADR records the decision ahead of the change.
+
+## Amendment (2026-12-17): Framework-neutral shell seam for Avalonia migration
+
+As the desktop shell migrates from `FormID Database Manager.WinUI` to `FormID Database Manager.Avalonia` (side-by-side
+coexistence followed by a single-step WinUI cutover), the Core-to-shell seam stays unchanged in shape and generalizes
+from WinUI-specific phrasing to a framework-neutral desktop shell contract:
+
+- **Framework-neutral Core-to-shell seam & broadened UI-neutrality.** Neither `FormID Database Manager.WinUI` (during
+  side-by-side coexistence) nor `FormID Database Manager.Avalonia` ever receives `InternalsVisibleTo` from Core.
+  Core's exact closed set of 7 `public` types remains unchanged (`UserWorkflow`, `MainWindowViewModel`,
+  `PluginListItem`, `IThreadDispatcher`, `IFileDialogService`, `FileDialogResult`, and `FileDialogResultKind`), and
+  `CoreProjectBoundaryTests` guards Core's `.csproj`, `.cs` `using` directives, and compiled assembly references
+  against **Avalonia, WinUI (`Microsoft.WindowsAppSDK`, `Microsoft.UI`), WPF (`PresentationFramework`,
+  `System.Windows`), and WinForms (`System.Windows.Forms`)**.
+- **Test-only `InternalsVisibleTo` allowlist.** Core grants `InternalsVisibleTo` strictly to the three test assemblies:
+  `FormID Database Manager.Avalonia.Tests`, `FormID Database Manager.Tests`, and
+  `FormID Database Manager.TestUtilities` (allowing shared workflow fakes such as `InMemoryGameInstallationProbe`,
+  `ScriptedGameLoadOrders`, and `RecordingProcessingRunExecutor` to live in `TestUtilities`, and allowing headless UI
+  tests to construct deterministic `UserWorkflow` instances and verify internal ViewModel projections without widening
+  Core's `public` surface). `FormID Database Manager.Avalonia` grants `InternalsVisibleTo` only to
+  `FormID Database Manager.Avalonia.Tests` for `internal MainWindow(MainWindowViewModel, UserWorkflow)`, keeping
+  parameterless `public MainWindow()` as the sole production composition calling `UserWorkflow.Create(...)`.
+- **Consumer-read-only `PluginListItem`.** `PluginListItem.Name` and `PluginListItem.IsSelected` are tightened from
+  public `[ObservableProperty]` setters to `internal set` (using `SetProperty(...)` to preserve `INotifyPropertyChanged`
+  and keeping `public long MembershipVersion { get; init; }`). Under Avalonia's compiled bindings
+  (`AvaloniaUseCompiledBindingsByDefault=true`), this turns any accidental omission of `Mode=OneWay` on a per-plugin
+  `CheckBox` into a compile-time error, matching `MainWindowViewModel`'s projected read-only contract (ADR-0014).
+- **Avalonia-native `AvaloniaThreadDispatcher` post-shutdown semantics.** `AvaloniaThreadDispatcher(Dispatcher)`
+  implements `IThreadDispatcher` directly over `Dispatcher.UIThread` (`CheckAccess()` and `Post(Action)` at default
+  priority) and accepts Avalonia `12.2.2`'s native post-shutdown silent-abort on `Dispatcher.Post`, rather than
+  subscribing to `Dispatcher.ShutdownStarted` or throwing `InvalidOperationException` as `WinUiThreadDispatcher` did on
+  `DispatcherQueue.TryEnqueue` rejection. This is safe because `MainWindow.Closed` → `MainWindow.Dispose()` →
+  `UserWorkflow.Dispose()` runs *before* `ClassicDesktopStyleApplicationLifetime` invokes
+  `Dispatcher.UIThread.InvokeShutdown()`, detaching `PluginListPresentationAdapter` first, retiring `GameContext`, and
+  cancelling `ProcessingRunControl` (suppressing further worker progress). Any late `ActivityProjectionChannel` post
+  dropped after shutdown only affects the closing window's dead ViewModel and avoids spurious teardown exceptions or
+  static `Dispatcher.UIThread.ShutdownStarted` leak risk.
+- **Architecture-test evolution.** `CoreProjectBoundaryTests` pins the exact three test-only `InternalsVisibleTo`
+  assemblies and `PluginListItem`'s non-public setters by reflection, and discovers production project directories from
+  `FormID Database Manager.slnx` (excluding `*.Tests` and `*.TestUtilities`) so the SQLite, `PluginListSource.Create`,
+  and `FormIdTextIngestion` ownership scans automatically cover both shells during coexistence and shrink cleanly to
+  `Core` + `Avalonia` at cutover. `WinUiPlatformServiceSourceTests` is replaced by live headless/runtime tests in
+  `FormID Database Manager.Avalonia.Tests` plus three lean source/reflection guards in `AvaloniaShellArchitectureTests`,
+  and is deleted alongside `FormID Database Manager.WinUI` at cutover.
+- This amendment records these seam updates ahead of the Avalonia migration implementation slices.
