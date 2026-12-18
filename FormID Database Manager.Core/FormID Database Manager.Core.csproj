@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="FormID Database Manager.Avalonia.Tests"/>
     <InternalsVisibleTo Include="FormID Database Manager.Tests"/>
     <InternalsVisibleTo Include="FormID Database Manager.TestUtilities"/>
   </ItemGroup>
