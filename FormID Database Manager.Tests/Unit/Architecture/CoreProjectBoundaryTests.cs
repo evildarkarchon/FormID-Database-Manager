@@ -194,6 +194,7 @@ public class CoreProjectBoundaryTests
 
         string[] expectedInternalsVisibleTo =
         [
+            "FormID Database Manager.Avalonia.Tests",
             "FormID Database Manager.TestUtilities",
             "FormID Database Manager.Tests"
         ];

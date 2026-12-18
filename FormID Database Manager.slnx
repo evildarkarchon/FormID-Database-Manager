@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="FormID Database Manager.Avalonia/FormID Database Manager.Avalonia.csproj" />
+  <Project Path="FormID Database Manager.Avalonia.Tests/FormID Database Manager.Avalonia.Tests.csproj" />
   <Project Path="FormID Database Manager.Core/FormID Database Manager.Core.csproj" />
   <Project Path="FormID Database Manager.Tests/FormID Database Manager.Tests.csproj" />
   <Project Path="FormID Database Manager.TestUtilities/FormID Database Manager.TestUtilities.csproj" />
