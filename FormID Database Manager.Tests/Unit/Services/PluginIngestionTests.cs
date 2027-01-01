@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
+using FormID_Database_Manager.Tests.Helpers;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using Mutagen.Bethesda;
 using Xunit;
@@ -1015,9 +1016,8 @@ public sealed class PluginIngestionTests : IDisposable
             recordStore,
             cancellationToken: TestContext.Current.CancellationToken);
 
-        var storedRecords = await recordStore.ReadRecordsAsync(
-            FormIdRecordQuery.All,
-            TestContext.Current.CancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(GetDatabasePath(gameDirectory))
+            .ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         var skipped = Assert.IsType<SkippedPlugin>(Assert.Single(report.Outcomes));
         Assert.IsType<ZeroFormIdRecords>(skipped.Reason);
@@ -1059,9 +1059,8 @@ public sealed class PluginIngestionTests : IDisposable
             recordStore,
             cancellationToken: TestContext.Current.CancellationToken);
 
-        var storedRecords = await recordStore.ReadRecordsAsync(
-            FormIdRecordQuery.All,
-            TestContext.Current.CancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(GetDatabasePath(gameDirectory))
+            .ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         var failed = Assert.IsType<FailedPlugin>(Assert.Single(report.Outcomes));
         Assert.Equal(PluginReadPhase.ReadingRecords, failed.Diagnostic.Phase);
         Assert.Single(storedRecords);
@@ -1105,9 +1104,8 @@ public sealed class PluginIngestionTests : IDisposable
             recordStore,
             cancellationToken: TestContext.Current.CancellationToken));
 
-        var storedRecords = await recordStore.ReadRecordsAsync(
-            FormIdRecordQuery.All,
-            TestContext.Current.CancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(GetDatabasePath(gameDirectory))
+            .ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Same(failure, thrown);
         Assert.Equal(["Broken.esp"], pluginReader.OpenedPlugins);
         Assert.Single(storedRecords);
@@ -1130,10 +1128,15 @@ public sealed class PluginIngestionTests : IDisposable
         await File.WriteAllBytesAsync(pluginPath, [0x00], TestContext.Current.CancellationToken);
     }
 
+    private static string GetDatabasePath(string gameDirectory)
+    {
+        return Path.Combine(gameDirectory, "plugins.db");
+    }
+
     private Task<FormIdRecordStore> OpenStoreAsync(string gameDirectory)
     {
         return FormIdRecordStore.OpenAsync(
-            Path.Combine(gameDirectory, "plugins.db"),
+            GetDatabasePath(gameDirectory),
             GameRelease.SkyrimSE,
             TestContext.Current.CancellationToken);
     }
@@ -1233,18 +1236,6 @@ public sealed class PluginIngestionTests : IDisposable
         {
             events.Add($"write:{pluginName}");
             return Task.FromResult(new FormIdPluginWriteResult(records.Count()));
-        }
-    }
-
-    private sealed class UnusedPluginRecordWriter : IPluginFormIdRecordWriter
-    {
-        public Task<FormIdPluginWriteResult> WritePluginAsync(
-            string pluginName,
-            IEnumerable<FormIdRecord> records,
-            UpdateMode updateMode,
-            CancellationToken cancellationToken = default)
-        {
-            throw new InvalidOperationException("This test should not write Plugin records.");
         }
     }
 
