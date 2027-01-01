@@ -59,10 +59,34 @@ That work moves to FormID Text Ingestion, the sibling of Plugin Ingestion.
 - **What is deleted.** `ImportFormIdTextFileAsync` and the public `FormIdStoreProgress` hierarchy are removed, with no
   forwarding members kept.
 
+### Write-and-lifecycle-only Store surface (2027-01-01)
+
+The FormID Record Store no longer exposes a read surface. Previously `FormIdRecordStore` carried `ReadRecordsAsync`,
+`ReadPluginsWithEntriesAsync`, `FormIdStoredRecord`, and `FormIdRecordQuery` solely for test assertions. No production
+caller reads back from the Store — a Processing Run consumes only the write and lifecycle session defined by
+`IFormIdRecordStoreSession` — and tests that reopened `FormIdRecordStore` to inspect rows re-ran connection
+configuration, schema preparation, and staging table creation as a side effect while verifying writes through the
+Store's own read code.
+
+- **The Store contract.** `FormIdRecordStore`'s non-private instance surface matches `IFormIdRecordStoreSession` 1:1
+  (`WritePluginAsync`, explicit `IFormIdTextRowWriter.WriteTextRowsAsync`, `OptimizeAsync`, and `DisposeAsync`),
+  alongside static `OpenAsync` and `internal static RunGuardedTransactionAsync<TResult>`.
+- **What is deleted.** `ReadRecordsAsync`, `ReadPluginsWithEntriesAsync`, `FormIdStoredRecord`, `FormIdRecordQuery`,
+  and the private `GetNullableString` reader helper are removed from Core, with no forwarding members kept.
+- **Test persisted-state inspection.** Tests verify persisted rows, distinct Plugins, row counts, and SQLite schema,
+  index, optimization-statistics, and journal-mode metadata through `FormIdDatabaseInspector` in
+  `FormID Database Manager.Tests`. It opens a fresh unpooled `SqliteOpenMode.ReadOnly` connection per query and resolves
+  Supported GameRelease table names through `SupportedGameReleases.ForRelease` (ADR-0003), without reopening
+  `FormIdRecordStore` or leaking pooled file handles. Raw SQLite connections in tests remain strictly for write-side
+  setup, failure injection, raw workloads, and concurrent timeout-lock testing.
+
 ## Consequences
 
 - SQLite lifecycle and schema changes are localized to `FormIdRecordStore`.
-- Store tests cover ready-on-return opening and behavior details through the public Store seam.
-- Architecture verification pins production `Microsoft.Data.Sqlite` use to the Store and rejects the retired setup types.
+- Store tests cover ready-on-return opening and write/optimization behavior through `FormIdRecordStore.OpenAsync` and
+  verify persisted state independently through `FormIdDatabaseInspector`.
+- Architecture verification pins production `Microsoft.Data.Sqlite` use to the Store, pins `FormIdRecordStore`'s
+  non-private instance surface 1:1 to `IFormIdRecordStoreSession` plus static `OpenAsync` and
+  `RunGuardedTransactionAsync`, and rejects the retired setup and query types.
 - Processing Runs continue to observe explicit optimization success, failure, and cancellation semantics.
 - Tests that need SQLite implementation access must remain inspection or workload clients rather than alternate setup owners.
