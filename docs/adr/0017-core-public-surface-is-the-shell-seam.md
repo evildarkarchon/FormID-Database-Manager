@@ -173,3 +173,10 @@ from WinUI-specific phrasing to a framework-neutral desktop shell contract:
   `FormID Database Manager.Avalonia.Tests` plus three lean source/reflection guards in `AvaloniaShellArchitectureTests`,
   and is deleted alongside `FormID Database Manager.WinUI` at cutover.
 - This amendment records these seam updates ahead of the Avalonia migration implementation slices.
+
+> *Note (2026-12-31):* `MainWindowViewModel.Plugins` is narrowed from `public ReadOnlyObservableCollection<PluginListItem>`
+> to `internal IReadOnlyList<PluginListItem>` (backed by a plain `List<PluginListItem>.AsReadOnly()`) now that
+> `MainWindowViewModel` owns Confirmed Plugin List projection behind `internal ApplyPluginProjection(ConfirmedPluginList?)`
+> (#179). `MainWindowViewModel.FilteredPlugins` (`public ReadOnlyObservableCollection<PluginListItem>`) remains the
+> sole public read-only Plugin collection exposed to desktop shells, and `CoreProjectBoundaryTests` pins both shapes
+> by reflection.

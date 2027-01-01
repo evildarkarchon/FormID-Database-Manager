@@ -1,10 +1,12 @@
 #nullable enable
 
+using System.Collections.Immutable;
 using System.ComponentModel;
 using FormID_Database_Manager.Models;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
+using Mutagen.Bethesda;
 using Xunit;
 
 namespace FormID_Database_Manager.Tests.Unit.ViewModels;
@@ -51,17 +53,20 @@ public class DataBindingTests
     public void FilteredPlugins_UpdatesWithSearchFilter()
     {
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        // This test checks filtering, not the projected membership version, so it records the default item version.
-        const long membershipVersion = 0;
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, @"C:\Games\Skyrim");
 
-        viewModel.ReplacePluginProjection(
-            membershipVersion,
-        [
-            new PluginListItem { Name = "Skyrim.esm" },
-            new PluginListItem { Name = "Update.esm" },
-            new PluginListItem { Name = "Dawnguard.esm" },
-            new PluginListItem { Name = "TestMod.esp" }
-        ]);
+        viewModel.ApplyPluginProjection(new ConfirmedPluginList(
+            MembershipVersion: 1,
+            Source: source,
+            AdvancedMode: AdvancedMode.On,
+            Entries:
+            [
+                new PluginListEntry("Skyrim.esm"),
+                new PluginListEntry("Update.esm"),
+                new PluginListEntry("Dawnguard.esm"),
+                new PluginListEntry("TestMod.esp")
+            ],
+            SelectedPluginNames: []));
 
         viewModel.PluginFilter = "esm";
 

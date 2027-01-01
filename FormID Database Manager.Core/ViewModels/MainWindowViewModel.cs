@@ -18,7 +18,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     private readonly ObservableCollection<PluginListItem> _filteredPlugins = [];
 
-    private readonly ObservableCollection<PluginListItem> _plugins = [];
+    private readonly List<PluginListItem> _plugins = [];
     private readonly ActivityProjectionChannel _runActivityChannel;
     private readonly ActivityProjectionChannel _scanActivityChannel;
 
@@ -39,7 +39,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// </summary>
     private readonly ObservableCollection<string> _errorMessages = [];
 
-    private bool _filterSuspended;
+    private bool _filterDirty;
 
     [ObservableProperty] private string _formIdListPath = string.Empty;
 
@@ -49,7 +49,7 @@ public partial class MainWindowViewModel : ObservableObject
     /// </summary>
     private readonly ObservableCollection<string> _informationMessages = [];
 
-    private int _isApplyingFilter;
+    private bool _isApplyingFilter;
     private bool _isApplyingGameContextProjection;
 
     [ObservableProperty] private string _pluginFilter = string.Empty;
@@ -83,12 +83,11 @@ public partial class MainWindowViewModel : ObservableObject
         _runActivityChannel = new ActivityProjectionChannel(_dispatcher, ApplyRunActivityProjectionCore);
         _scanActivityChannel = new ActivityProjectionChannel(_dispatcher, ApplyScanActivityProjectionCore);
         DetectedDirectories = new ReadOnlyObservableCollection<string>(_detectedDirectories);
-        Plugins = new ReadOnlyObservableCollection<PluginListItem>(_plugins);
+        Plugins = _plugins.AsReadOnly();
         FilteredPlugins = new ReadOnlyObservableCollection<PluginListItem>(_filteredPlugins);
         ErrorMessages = new ReadOnlyObservableCollection<string>(_errorMessages);
         WarningMessages = new ReadOnlyObservableCollection<string>(_warningMessages);
         InformationMessages = new ReadOnlyObservableCollection<string>(_informationMessages);
-        _plugins.CollectionChanged += OnPluginsCollectionChanged;
 
         // Sourced from the Supported GameRelease table, which owns both the content and the display order, so a
         // release added there appears in the dropdown without a second list to remember (ADR-0003).
@@ -205,17 +204,20 @@ public partial class MainWindowViewModel : ObservableObject
     public string ProcessButtonText => _runActivity.IsActive ? "Cancel Processing" : "Process FormIDs";
 
     /// <summary>
-    ///     Gets the read-only Main Window projection published by the Plugin List presentation adapter.
+    ///     Gets the read-only unfiltered projection of the current Confirmed Plugin List.
     /// </summary>
-    /// <remarks>The observable collection identity is stable for the lifetime of this ViewModel.</remarks>
-    public ReadOnlyObservableCollection<PluginListItem> Plugins { get; }
+    /// <remarks>
+    ///     Internal to Core and test assemblies; desktop shells bind exclusively to <see cref="FilteredPlugins" />
+    ///     (ADR-0017). The read-only list wrapper identity is stable for the lifetime of this ViewModel.
+    /// </remarks>
+    internal IReadOnlyList<PluginListItem> Plugins { get; }
 
     /// <summary>
     ///     Gets the membership version of the Confirmed Plugin List currently displayed, or <see langword="null" /> when
     ///     none is displayed.
     /// </summary>
     /// <remarks>
-    ///     Set only by <see cref="ReplacePluginProjection" />. It lags the Plugin List's own confirmed version while a
+    ///     Set only by <see cref="ApplyPluginProjection" />. It lags the Plugin List's own confirmed version while a
     ///     newer membership's projection is still queued on the dispatcher, which is what lets a whole-list selection
     ///     carry the version the user actually saw.
     /// </remarks>
@@ -225,11 +227,6 @@ public partial class MainWindowViewModel : ObservableObject
     ///     Gets the read-only filtered view of the current Plugin List projection.
     /// </summary>
     public ReadOnlyObservableCollection<PluginListItem> FilteredPlugins { get; }
-
-    private void OnPluginsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        ApplyFilter();
-    }
 
     /// <summary>
     ///     Projects the Processing Run's Workflow Activity through the dispatcher that owns this ViewModel.
@@ -415,35 +412,109 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    ///     Replaces projected Plugin items as one UI-dispatched membership update, then reapplies the current text filter.
+    ///     Projects a Confirmed Plugin List snapshot through the dispatcher that owns this ViewModel.
     /// </summary>
-    /// <param name="membershipVersion">
-    ///     The membership version of the Confirmed Plugin List being displayed, or <see langword="null" /> when no
-    ///     Confirmed Plugin List is displayed. It is recorded as given, never derived from the items, because an empty
-    ///     displayed list still has a version.
+    /// <param name="confirmed">
+    ///     The immutable Confirmed Plugin List to project, or <see langword="null" /> when no Confirmed Plugin List is
+    ///     displayed.
     /// </param>
-    /// <param name="projectedItems">The ordered presentation items copied from current confirmed membership.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="projectedItems" /> is null.</exception>
-    /// <remarks>The caller must run on the dispatcher that owns this ViewModel.</remarks>
-    internal void ReplacePluginProjection(long? membershipVersion, IEnumerable<PluginListItem> projectedItems)
+    /// <remarks>
+    ///     When the projected membership version and ordered Plugin names already match <paramref name="confirmed" />,
+    ///     selection changes update existing <see cref="PluginListItem" /> instances in place without rebuilding
+    ///     <see cref="FilteredPlugins" />. Otherwise, projected items are rebuilt,
+    ///     <see cref="ProjectedMembershipVersion" /> is updated, and the active <see cref="PluginFilter" /> is
+    ///     reapplied.
+    /// </remarks>
+    internal void ApplyPluginProjection(ConfirmedPluginList? confirmed)
     {
-        ArgumentNullException.ThrowIfNull(projectedItems);
-
-        ProjectedMembershipVersion = membershipVersion;
-        _filterSuspended = true;
-        try
+        if (!_dispatcher.CheckAccess())
         {
+            // ConfirmedPluginList is immutable, so posting it directly requires no defensive copy.
+            _dispatcher.Post(() => ApplyPluginProjectionCore(confirmed));
+            return;
+        }
+
+        ApplyPluginProjectionCore(confirmed);
+    }
+
+    /// <summary>
+    ///     Applies one Confirmed Plugin List snapshot on the UI thread, mutating selection in place when membership
+    ///     and version match or rebuilding projected items and reapplying the active filter otherwise.
+    /// </summary>
+    /// <param name="confirmed">
+    ///     The immutable Confirmed Plugin List to project, or <see langword="null" /> when no Confirmed Plugin List is
+    ///     displayed.
+    /// </param>
+    private void ApplyPluginProjectionCore(ConfirmedPluginList? confirmed)
+    {
+        if (confirmed is null)
+        {
+            ProjectedMembershipVersion = null;
             _plugins.Clear();
-            foreach (var item in projectedItems)
+            ApplyFilter();
+            return;
+        }
+
+        var selectedNames = new HashSet<string>(confirmed.SelectedPluginNames, StringComparer.OrdinalIgnoreCase);
+        if (ProjectionMatches(confirmed))
+        {
+            foreach (var projected in _plugins)
             {
-                _plugins.Add(item);
+                projected.IsSelected = selectedNames.Contains(projected.Name);
+            }
+
+            return;
+        }
+
+        ProjectedMembershipVersion = confirmed.MembershipVersion;
+        _plugins.Clear();
+        _plugins.EnsureCapacity(confirmed.Entries.Length);
+        foreach (var entry in confirmed.Entries)
+        {
+            _plugins.Add(new PluginListItem
+            {
+                Name = entry.Name,
+                IsSelected = selectedNames.Contains(entry.Name),
+                MembershipVersion = confirmed.MembershipVersion
+            });
+        }
+
+        ApplyFilter();
+    }
+
+    /// <summary>
+    ///     Tests whether the current projection represents the same ordered membership and version.
+    /// </summary>
+    /// <param name="confirmed">The confirmed membership being projected.</param>
+    /// <returns>
+    ///     <see langword="true" /> when <see cref="ProjectedMembershipVersion" /> matches
+    ///     <paramref name="confirmed" />'s version and the current items match its entries in order, so only projected
+    ///     selection can differ.
+    /// </returns>
+    /// <remarks>
+    ///     The recorded version is compared first because the items alone cannot identify an empty membership: with zero
+    ///     items the per-item check never runs, and an empty-to-empty refresh would otherwise leave the recorded version
+    ///     stale.
+    /// </remarks>
+    private bool ProjectionMatches(ConfirmedPluginList confirmed)
+    {
+        if (ProjectedMembershipVersion != confirmed.MembershipVersion ||
+            _plugins.Count != confirmed.Entries.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < confirmed.Entries.Length; index++)
+        {
+            var projected = _plugins[index];
+            if (projected.MembershipVersion != confirmed.MembershipVersion ||
+                !string.Equals(projected.Name, confirmed.Entries[index].Name, StringComparison.Ordinal))
+            {
+                return false;
             }
         }
-        finally
-        {
-            _filterSuspended = false;
-            ApplyFilter();
-        }
+
+        return true;
     }
 
     private void OnErrorMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -466,76 +537,94 @@ public partial class MainWindowViewModel : ObservableObject
         // Applied on every keystroke with no delay path behind it: ApplyFilter reconciles the existing collection in
         // place rather than rebuilding it, so the per-change cost does not justify a timer and the cancellation source
         // one would own.
-        ApplyFilter(value);
-    }
-
-    private void ApplyFilter()
-    {
-        ApplyFilter(PluginFilter);
+        ApplyFilter();
     }
 
     /// <summary>
-    ///     Reconciles visible Plugin items in authoritative projection order without replacing surviving item instances.
+    ///     Reconciles visible Plugin items in authoritative projection order without replacing surviving item instances,
+    ///     re-running if <see cref="PluginFilter" /> or projected membership changes re-entrantly during notification.
     /// </summary>
-    /// <param name="pluginFilter">The case-insensitive Plugin-name fragment to display.</param>
-    private void ApplyFilter(string pluginFilter)
+    private void ApplyFilter()
     {
-        // Skip filter application when suspended (during bulk loading)
-        if (_filterSuspended)
-        {
-            return;
-        }
-
-        // Prevent recursive calls using atomic compare-exchange for thread safety
-        if (Interlocked.CompareExchange(ref _isApplyingFilter, 1, 0) != 0)
-        {
-            return;
-        }
-
-        // Ensure filter operations happen on UI thread
+        // Ensure filter reconciliation and its dirty flags remain strictly UI-thread-affine.
         if (!_dispatcher.CheckAccess())
         {
             _dispatcher.Post(ApplyFilter);
-            Interlocked.Exchange(ref _isApplyingFilter, 0);
             return;
         }
 
+        // Mark dirty before checking re-entry so a re-entrant filter or projection update while reconciling triggers
+        // another pass against the latest PluginFilter and projected items instead of being dropped.
+        _filterDirty = true;
+        if (_isApplyingFilter)
+        {
+            return;
+        }
+
+        _isApplyingFilter = true;
         try
         {
-            // Reconcile the existing collection in Plugin List order so filtering preserves item identity and selection.
-            var filtered = string.IsNullOrWhiteSpace(pluginFilter)
-                ? _plugins.ToList()
-                : _plugins.Where(p => p.Name.Contains(pluginFilter, StringComparison.OrdinalIgnoreCase)).ToList();
-
-            var filteredSet = new HashSet<PluginListItem>(filtered);
-            for (var index = _filteredPlugins.Count - 1; index >= 0; index--)
+            while (_filterDirty)
             {
-                if (!filteredSet.Contains(_filteredPlugins[index]))
-                {
-                    _filteredPlugins.RemoveAt(index);
-                }
-            }
-
-            for (var index = 0; index < filtered.Count; index++)
-            {
-                var item = filtered[index];
-                if (index < _filteredPlugins.Count && ReferenceEquals(_filteredPlugins[index], item))
-                {
-                    continue;
-                }
-
-                // Insertions also repair order changes; any displaced duplicate is trimmed from the tail below.
-                _filteredPlugins.Insert(index, item);
-            }
-
-            while (_filteredPlugins.Count > filtered.Count)
-            {
-                _filteredPlugins.RemoveAt(_filteredPlugins.Count - 1);
+                _filterDirty = false;
+                ReconcileFilteredPlugins(PluginFilter);
             }
         }
         finally
         {
-            Interlocked.Exchange(ref _isApplyingFilter, 0);
+            _filterDirty = false;
+            _isApplyingFilter = false;
+        }
+    }
+
+    /// <summary>
+    ///     Reconciles <see cref="_filteredPlugins" /> in place against <see cref="_plugins" /> and
+    ///     <paramref name="pluginFilter" /> without replacing surviving item instances.
+    /// </summary>
+    /// <param name="pluginFilter">The case-insensitive Plugin-name fragment to display.</param>
+    private void ReconcileFilteredPlugins(string pluginFilter)
+    {
+        // Reconcile the existing collection in Plugin List order so filtering preserves item identity and selection.
+        var filtered = string.IsNullOrWhiteSpace(pluginFilter)
+            ? _plugins.ToList()
+            : _plugins.Where(p => p.Name.Contains(pluginFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        var filteredSet = new HashSet<PluginListItem>(filtered);
+        for (var index = _filteredPlugins.Count - 1; index >= 0; index--)
+        {
+            if (!filteredSet.Contains(_filteredPlugins[index]))
+            {
+                _filteredPlugins.RemoveAt(index);
+                if (_filterDirty)
+                {
+                    return;
+                }
+            }
+        }
+
+        for (var index = 0; index < filtered.Count; index++)
+        {
+            var item = filtered[index];
+            if (index < _filteredPlugins.Count && ReferenceEquals(_filteredPlugins[index], item))
+            {
+                continue;
+            }
+
+            // Insertions also repair order changes; any displaced duplicate is trimmed from the tail below.
+            _filteredPlugins.Insert(index, item);
+            if (_filterDirty)
+            {
+                return;
+            }
+        }
+
+        while (_filteredPlugins.Count > filtered.Count)
+        {
+            _filteredPlugins.RemoveAt(_filteredPlugins.Count - 1);
+            if (_filterDirty)
+            {
+                return;
+            }
         }
     }
 
