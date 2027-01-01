@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
+using FormID_Database_Manager.Tests.Helpers;
 using FormID_Database_Manager.TestUtilities.Builders;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins.Exceptions;
@@ -218,8 +219,8 @@ public sealed class PluginIngestionFixtureTests : IDisposable
                 cancellationToken);
         }
 
-        await using var reopened = await FormIdRecordStore.OpenAsync(databasePath, release, cancellationToken);
-        var storedRecords = await reopened.ReadRecordsAsync(FormIdRecordQuery.All, cancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(databasePath)
+            .ReadRecordsAsync(release, cancellationToken);
 
         var stored = Assert.Single(storedRecords);
         Assert.Equal(PluginFixture.RequiredNamedRecordDisplayName, stored.Entry);
@@ -260,8 +261,8 @@ public sealed class PluginIngestionFixtureTests : IDisposable
                 cancellationToken);
         }
 
-        await using var reopened = await FormIdRecordStore.OpenAsync(databasePath, release, cancellationToken);
-        var storedRecords = await reopened.ReadRecordsAsync(FormIdRecordQuery.All, cancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(databasePath)
+            .ReadRecordsAsync(release, cancellationToken);
 
         // Asserted on the label's shape rather than its record type, so this stays one test across three families
         // whose required-named types differ. The type name itself is ADR-0004's business, pinned above.
@@ -346,8 +347,8 @@ public sealed class PluginIngestionFixtureTests : IDisposable
                 cancellationToken);
         }
 
-        await using var reopened = await FormIdRecordStore.OpenAsync(databasePath, release, cancellationToken);
-        var storedRecords = await reopened.ReadRecordsAsync(FormIdRecordQuery.All, cancellationToken);
+        var storedRecords = await new FormIdDatabaseInspector(databasePath)
+            .ReadRecordsAsync(release, cancellationToken);
 
         return new FixtureIngestionResult(report.Outcomes, storedRecords);
     }
@@ -369,5 +370,5 @@ public sealed class PluginIngestionFixtureTests : IDisposable
 
     private sealed record FixtureIngestionResult(
         IReadOnlyList<PluginIngestionOutcome> Outcomes,
-        IReadOnlyList<FormIdStoredRecord> StoredRecords);
+        IReadOnlyList<PersistedFormIdRecord> StoredRecords);
 }

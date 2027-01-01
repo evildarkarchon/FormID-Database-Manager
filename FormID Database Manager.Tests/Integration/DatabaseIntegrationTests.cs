@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Helpers;
 using Microsoft.Data.Sqlite;
 using Mutagen.Bethesda;
 using Xunit;
@@ -18,12 +20,14 @@ namespace FormID_Database_Manager.Tests.Integration;
 [Collection("Integration Tests")]
 public class DatabaseIntegrationTests : IDisposable
 {
+    private readonly FormIdDatabaseInspector _inspector;
     private readonly List<string> _tempFiles;
     private readonly string _testDbPath;
 
     public DatabaseIntegrationTests()
     {
         _testDbPath = Path.Combine(Path.GetTempPath(), $"integration_test_{Guid.NewGuid()}.db");
+        _inspector = new FormIdDatabaseInspector(_testDbPath);
         _tempFiles = [_testDbPath];
     }
 
@@ -53,8 +57,9 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task OpenAsync_CorruptedIndexes_RepairsSchemaWithoutLosingRecords()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         var gameRelease = GameRelease.SkyrimSE;
-        var tableName = gameRelease.ToString();
+        var tableName = SupportedGameReleases.ForRelease(gameRelease).TableName;
         await PrepareStoreAsync(gameRelease);
         await WritePluginRecordsAsync(
             gameRelease,
@@ -64,40 +69,25 @@ public class DatabaseIntegrationTests : IDisposable
 
         await using (var damageConnection = new SqliteConnection($"Data Source={_testDbPath};Pooling=False"))
         {
-            await damageConnection.OpenAsync(TestContext.Current.CancellationToken);
+            await damageConnection.OpenAsync(cancellationToken);
             await using var damageCommand = damageConnection.CreateCommand();
             damageCommand.CommandText = $@"
                 DROP INDEX {tableName}_covering_idx;
                 DROP INDEX {tableName}_plugin_idx;
                 CREATE INDEX {tableName}_index ON {tableName}(formid);";
-            await damageCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            await damageCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // Store readiness includes converging persisted indexes before subsequent writes begin.
         await PrepareStoreAsync(gameRelease);
 
-        await using var verificationConnection = new SqliteConnection($"Data Source={_testDbPath};Pooling=False");
-        await verificationConnection.OpenAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(10, GetRecordCount(verificationConnection, gameRelease));
+        Assert.Equal(10, await _inspector.CountRecordsAsync(gameRelease, cancellationToken));
 
-        await using (var indexCommand = verificationConnection.CreateCommand())
-        {
-            indexCommand.CommandText =
-                "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = @table_name ORDER BY name";
-            indexCommand.Parameters.AddWithValue("@table_name", tableName);
-
-            var indexes = new List<string>();
-            await using var reader = await indexCommand.ExecuteReaderAsync(TestContext.Current.CancellationToken);
-            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
-            {
-                indexes.Add(reader.GetString(0));
-            }
-
-            Assert.Equal([$"{tableName}_covering_idx", $"{tableName}_plugin_idx"], indexes);
-        }
+        var indexes = await _inspector.ReadIndexNamesAsync(gameRelease, cancellationToken);
+        Assert.Equal([$"{tableName}_covering_idx", $"{tableName}_plugin_idx"], indexes);
 
         await WriteRecordAsync(gameRelease, "TestPlugin.esp", "00000A", "Entry10");
-        Assert.Equal(11, GetRecordCount(verificationConnection, gameRelease));
+        Assert.Equal(11, await _inspector.CountRecordsAsync(gameRelease, cancellationToken));
     }
 
     #endregion
@@ -107,23 +97,25 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task Database_TransactionRollback_MaintainsConsistency()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tableName = SupportedGameReleases.ForRelease(GameRelease.SkyrimSE).TableName;
+
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         // Insert initial data
         await WriteRecordAsync(GameRelease.SkyrimSE, "Initial.esp", "000001", "InitialEntry");
 
-        var initialCount = GetRecordCount(connection, GameRelease.SkyrimSE);
+        var initialCount = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
 
         // Act - Start transaction, insert data, then rollback
-        await using (var transaction = connection.BeginTransaction())
+        await using (var connection = new SqliteConnection($"Data Source={_testDbPath}"))
         {
+            await connection.OpenAsync(cancellationToken);
+            await using var transaction = connection.BeginTransaction();
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
-            cmd.CommandText = $@"INSERT INTO {GameRelease.SkyrimSE} (plugin, formid, entry) 
+            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry) 
                                VALUES (@plugin, @formid, @entry)";
 
             for (var i = 0; i < 100; i++)
@@ -132,7 +124,7 @@ public class DatabaseIntegrationTests : IDisposable
                 cmd.Parameters.AddWithValue("@plugin", "Transactional.esp");
                 cmd.Parameters.AddWithValue("@formid", $"{i:X6}");
                 cmd.Parameters.AddWithValue("@entry", $"TransEntry{i}");
-                await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                await cmd.ExecuteNonQueryAsync(cancellationToken);
             }
 
             // Rollback instead of commit
@@ -140,11 +132,14 @@ public class DatabaseIntegrationTests : IDisposable
         }
 
         // Assert - Count should remain unchanged
-        var finalCount = GetRecordCount(connection, GameRelease.SkyrimSE);
+        var finalCount = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
         Assert.Equal(initialCount, finalCount);
 
         // Verify no transactional data exists
-        var transactionalRecords = GetRecordsByPlugin(connection, GameRelease.SkyrimSE, "Transactional.esp");
+        var transactionalRecords = await _inspector.ReadRecordsByPluginAsync(
+            GameRelease.SkyrimSE,
+            "Transactional.esp",
+            cancellationToken);
         Assert.Empty(transactionalRecords);
     }
 
@@ -155,17 +150,16 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task Database_CreateAndQuery_CompleteWorkflow()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
         // Arrange
         var gameReleases = new[] { GameRelease.SkyrimSE, GameRelease.Fallout4, GameRelease.Starfield };
 
-        // Open each selected Store before using raw SQLite to inspect the combined database file.
+        // Open each selected Store before inspecting the combined database file.
         foreach (var gameRelease in gameReleases)
         {
             await PrepareStoreAsync(gameRelease);
         }
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         foreach (var gameRelease in gameReleases)
         {
@@ -177,33 +171,28 @@ public class DatabaseIntegrationTests : IDisposable
             }
 
             // Query and verify
-            await using var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {gameRelease}", connection);
-            var count = Convert.ToInt32(cmd.ExecuteScalar());
+            var count = await _inspector.CountRecordsAsync(gameRelease, cancellationToken);
             Assert.Equal(100, count);
 
             // Verify data integrity
-            await using var queryCmd = new SqliteCommand(
-                $"SELECT plugin, formid, entry FROM {gameRelease} WHERE plugin = @plugin", connection);
-            queryCmd.Parameters.AddWithValue("@plugin", $"{gameRelease}_Plugin1.esp");
-
-            await using var reader = await queryCmd.ExecuteReaderAsync(TestContext.Current.CancellationToken);
-            var recordCount = 0;
-            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            var pluginRecords = await _inspector.ReadRecordsByPluginAsync(
+                gameRelease,
+                $"{gameRelease}_Plugin1.esp",
+                cancellationToken);
+            Assert.NotEmpty(pluginRecords);
+            Assert.All(pluginRecords, static record =>
             {
-                recordCount++;
-                Assert.NotNull(reader.GetString(0)); // plugin
-                Assert.NotNull(reader.GetString(1)); // formid
-                Assert.NotNull(reader.GetString(2)); // entry
-            }
-
-            Assert.True(recordCount > 0);
+                Assert.NotNull(record.Plugin);
+                Assert.NotNull(record.FormId);
+                Assert.NotNull(record.Entry);
+            });
         }
 
         // Verify all tables exist
-        var tables = GetTableNames(connection);
+        var tables = await _inspector.ReadTableNamesAsync(cancellationToken);
         foreach (var gameRelease in gameReleases)
         {
-            Assert.Contains(gameRelease.ToString(), tables);
+            Assert.Contains(SupportedGameReleases.ForRelease(gameRelease).TableName, tables);
         }
     }
 
@@ -212,9 +201,6 @@ public class DatabaseIntegrationTests : IDisposable
     {
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         // Initial data
         var plugin = "TestPlugin.esp";
@@ -232,11 +218,11 @@ public class DatabaseIntegrationTests : IDisposable
             UpdateMode.ReplacePluginRecords);
 
         // Assert
-        var records = GetAllRecords(connection, GameRelease.SkyrimSE);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(2, records.Count);
-        Assert.Contains(records, r => r is { formid: "000001", entry: "NewEntry1" });
-        Assert.Contains(records, r => r is { formid: "000003", entry: "NewEntry3" });
-        Assert.DoesNotContain(records, r => r.entry.StartsWith("Old"));
+        Assert.Contains(records, r => r is { FormId: "000001", Entry: "NewEntry1" });
+        Assert.Contains(records, r => r is { FormId: "000003", Entry: "NewEntry3" });
+        Assert.DoesNotContain(records, r => r.Entry?.StartsWith("Old", StringComparison.Ordinal) == true);
     }
 
     #endregion
@@ -246,11 +232,10 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task Database_HandlesConcurrentOperations_Safely()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         const int threadCount = 5;
         const int recordsPerThread = 100;
@@ -265,20 +250,23 @@ public class DatabaseIntegrationTests : IDisposable
                 var records = Enumerable.Range(0, recordsPerThread)
                     .Select(j => new FormIdRecord($"{threadId:X2}{j:X4}", $"Entry_{threadId}_{j}"));
                 await WritePluginRecordsAsync(GameRelease.SkyrimSE, $"Plugin{threadId}.esp", records, UpdateMode.Append);
-            }, TestContext.Current.CancellationToken);
+            }, cancellationToken);
             tasks.Add(task);
         }
 
         await Task.WhenAll(tasks);
 
         // Assert
-        var totalRecords = GetRecordCount(connection, GameRelease.SkyrimSE);
+        var totalRecords = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
         Assert.Equal(threadCount * recordsPerThread, totalRecords);
 
         // Verify data integrity - each thread's records should be present
         for (var i = 0; i < threadCount; i++)
         {
-            var pluginRecords = GetRecordsByPlugin(connection, GameRelease.SkyrimSE, $"Plugin{i}.esp");
+            var pluginRecords = await _inspector.ReadRecordsByPluginAsync(
+                GameRelease.SkyrimSE,
+                $"Plugin{i}.esp",
+                cancellationToken);
             Assert.Equal(recordsPerThread, pluginRecords.Count);
         }
     }
@@ -286,47 +274,53 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task Database_InterleavedReadWrite_MaintainsIntegrity()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tableName = SupportedGameReleases.ForRelease(GameRelease.SkyrimSE).TableName;
+
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         var readConnectionString = new SqliteConnectionStringBuilder
         {
             DataSource = _testDbPath,
             DefaultTimeout = 2
         }.ToString();
-        await using var readConnection = new SqliteConnection(readConnectionString);
-        readConnection.Open();
 
         const int recordCount = 1000;
-        var previousCount = 0;
+        long previousCount = 0;
 
-        // Act - Interleave writes and reads across independent connections
-        for (var i = 0; i < recordCount; i++)
+        // Act - Interleave writes and reads across an independent persistent timeout-bound reader connection.
+        await using (var readConnection = new SqliteConnection(readConnectionString))
         {
-            await WriteRecordAsync(GameRelease.SkyrimSE, "ConcurrentPlugin.esp", $"{i:X6}", $"Entry{i}");
+            await readConnection.OpenAsync(cancellationToken);
 
-            if (i % 10 != 0)
+            for (var i = 0; i < recordCount; i++)
             {
-                continue;
-            }
+                await WriteRecordAsync(GameRelease.SkyrimSE, "ConcurrentPlugin.esp", $"{i:X6}", $"Entry{i}");
 
-            try
-            {
-                var count = GetRecordCount(readConnection, GameRelease.SkyrimSE);
-                Assert.True(count >= previousCount, "Record count should never decrease");
-                previousCount = count;
-            }
-            catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
-            {
-                // Database is busy/locked during concurrent access. Continue writing.
+                if (i % 10 != 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await using var countCmd = new SqliteCommand($"SELECT COUNT(*) FROM {tableName}", readConnection);
+                    var count = Convert.ToInt64(
+                        await countCmd.ExecuteScalarAsync(cancellationToken),
+                        CultureInfo.InvariantCulture);
+                    Assert.True(count >= previousCount, "Record count should never decrease");
+                    previousCount = count;
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+                {
+                    // Database is busy/locked during concurrent access. Continue writing.
+                }
             }
         }
 
         // Assert - Final verification
-        var finalCount = GetRecordCount(connection, GameRelease.SkyrimSE);
+        var finalCount = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
         Assert.Equal(recordCount, finalCount);
     }
 
@@ -337,51 +331,60 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task Database_PerformanceUnderLoad_MeetsThresholds()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tableName = SupportedGameReleases.ForRelease(GameRelease.SkyrimSE).TableName;
+
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
 
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
-
         const int recordCount = 100000;
-        var startTime = DateTime.UtcNow;
+        TimeSpan insertTime;
+        TimeSpan queryTime;
+        int queryCount;
 
-        // Act - Insert large number of records
-        await using var transaction = connection.BeginTransaction();
-        await using var cmd = connection.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = $@"INSERT INTO {GameRelease.SkyrimSE} (plugin, formid, entry) 
-                           VALUES (@plugin, @formid, @entry)";
-
-        var pluginParam = new SqliteParameter("@plugin", SqliteType.Text);
-        var formIdParam = new SqliteParameter("@formid", SqliteType.Text);
-        var entryParam = new SqliteParameter("@entry", SqliteType.Text);
-
-        cmd.Parameters.Add(pluginParam);
-        cmd.Parameters.Add(formIdParam);
-        cmd.Parameters.Add(entryParam);
-
-        for (var i = 0; i < recordCount; i++)
+        await using (var connection = new SqliteConnection($"Data Source={_testDbPath}"))
         {
-            pluginParam.Value = $"Plugin{i % 10}.esp";
-            formIdParam.Value = $"{i:X6}";
-            entryParam.Value = $"Entry{i}";
-            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            await connection.OpenAsync(cancellationToken);
+
+            var startTime = DateTime.UtcNow;
+
+            // Act - Insert large number of records
+            await using var transaction = connection.BeginTransaction();
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry) 
+                               VALUES (@plugin, @formid, @entry)";
+
+            var pluginParam = new SqliteParameter("@plugin", SqliteType.Text);
+            var formIdParam = new SqliteParameter("@formid", SqliteType.Text);
+            var entryParam = new SqliteParameter("@entry", SqliteType.Text);
+
+            cmd.Parameters.Add(pluginParam);
+            cmd.Parameters.Add(formIdParam);
+            cmd.Parameters.Add(entryParam);
+
+            for (var i = 0; i < recordCount; i++)
+            {
+                pluginParam.Value = $"Plugin{i % 10}.esp";
+                formIdParam.Value = $"{i:X6}";
+                entryParam.Value = $"Entry{i}";
+                await cmd.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            transaction.Commit();
+            insertTime = DateTime.UtcNow - startTime;
+
+            // Query performance test
+            startTime = DateTime.UtcNow;
+            await using var queryCmd = new SqliteCommand(
+                $"SELECT COUNT(*) FROM {tableName} WHERE plugin = @plugin", connection);
+            queryCmd.Parameters.AddWithValue("@plugin", "Plugin5.esp");
+            queryCount = Convert.ToInt32(queryCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            queryTime = DateTime.UtcNow - startTime;
         }
 
-        transaction.Commit();
-        var insertTime = DateTime.UtcNow - startTime;
-
-        // Query performance test
-        startTime = DateTime.UtcNow;
-        await using var queryCmd = new SqliteCommand(
-            $"SELECT COUNT(*) FROM {GameRelease.SkyrimSE} WHERE plugin = @plugin", connection);
-        queryCmd.Parameters.AddWithValue("@plugin", "Plugin5.esp");
-        var queryCount = Convert.ToInt32(queryCmd.ExecuteScalar());
-        var queryTime = DateTime.UtcNow - startTime;
-
         // Assert
-        Assert.Equal(recordCount, GetRecordCount(connection, GameRelease.SkyrimSE));
+        Assert.Equal(recordCount, await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken));
         Assert.True(insertTime.TotalSeconds < 30, $"Insert took too long: {insertTime.TotalSeconds}s");
         Assert.True(queryTime.TotalMilliseconds < 100, $"Query took too long: {queryTime.TotalMilliseconds}ms");
         Assert.Equal(10000, queryCount); // Should have 10% of records for Plugin5
@@ -393,11 +396,11 @@ public class DatabaseIntegrationTests : IDisposable
     [Fact]
     public async Task OptimizeAsync_AfterRawWorkload_PreservesDatabaseAccessibility()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var tableName = SupportedGameReleases.ForRelease(GameRelease.SkyrimSE).TableName;
+
         // Arrange
         await PrepareStoreAsync(GameRelease.SkyrimSE);
-
-        await using var connection = new SqliteConnection($"Data Source={_testDbPath}");
-        connection.Open();
 
         // Insert and delete many records to create fragmentation
         for (var i = 0; i < 10000; i++)
@@ -406,35 +409,32 @@ public class DatabaseIntegrationTests : IDisposable
         }
 
         // Delete half the records
-        await using (var deleteCmd = new SqliteCommand(
-                   $"DELETE FROM {GameRelease.SkyrimSE} WHERE CAST(SUBSTR(formid, -1) AS INTEGER) % 2 = 0", connection))
+        await using (var connection = new SqliteConnection($"Data Source={_testDbPath}"))
         {
-            deleteCmd.ExecuteNonQuery();
+            await connection.OpenAsync(cancellationToken);
+            await using var deleteCmd = new SqliteCommand(
+                $"DELETE FROM {tableName} WHERE CAST(SUBSTR(formid, -1) AS INTEGER) % 2 = 0", connection);
+            await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // Verify database is accessible before optimization
-        await using (var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {GameRelease.SkyrimSE}", connection))
-        {
-            cmd.ExecuteScalar();
-        }
+        var countBeforeOptimization = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
+        Assert.True(countBeforeOptimization > 0);
 
         // Act - Optimize explicitly through the Store that owns SQLite configuration and maintenance.
         await using (var store = await FormIdRecordStore.OpenAsync(
                          _testDbPath,
                          GameRelease.SkyrimSE,
-                         TestContext.Current.CancellationToken))
+                         cancellationToken))
         {
-            await store.OptimizeAsync(TestContext.Current.CancellationToken);
+            await store.OptimizeAsync(cancellationToken);
         }
 
         // Verify database is accessible after optimization
-        await using (var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {GameRelease.SkyrimSE}", connection))
-        {
-            cmd.ExecuteScalar();
-        }
+        var countAfterOptimization = await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, cancellationToken);
+        Assert.Equal(countBeforeOptimization, countAfterOptimization);
 
         // Assert - File size should be smaller after optimization
-        connection.Close();
         var fileInfo = new FileInfo(_testDbPath);
         Assert.True(fileInfo.Length > 0);
 
@@ -473,56 +473,6 @@ public class DatabaseIntegrationTests : IDisposable
         }
 
         return data;
-    }
-
-    private List<string> GetTableNames(SqliteConnection connection)
-    {
-        var tables = new List<string>();
-        using var cmd = new SqliteCommand(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", connection);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            tables.Add(reader.GetString(0));
-        }
-
-        return tables;
-    }
-
-    private int GetRecordCount(SqliteConnection connection, GameRelease gameRelease)
-    {
-        using var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {gameRelease}", connection);
-        return Convert.ToInt32(cmd.ExecuteScalar());
-    }
-
-    private List<(string plugin, string formid, string entry)> GetAllRecords(
-        SqliteConnection connection, GameRelease gameRelease)
-    {
-        var records = new List<(string plugin, string formid, string entry)>();
-        using var cmd = new SqliteCommand($"SELECT plugin, formid, entry FROM {gameRelease}", connection);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            records.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
-        }
-
-        return records;
-    }
-
-    private List<(string plugin, string formid, string entry)> GetRecordsByPlugin(
-        SqliteConnection connection, GameRelease gameRelease, string plugin)
-    {
-        var records = new List<(string plugin, string formid, string entry)>();
-        using var cmd = new SqliteCommand(
-            $"SELECT plugin, formid, entry FROM {gameRelease} WHERE plugin = @plugin", connection);
-        cmd.Parameters.AddWithValue("@plugin", plugin);
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            records.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
-        }
-
-        return records;
     }
 
     private Task<FormIdPluginWriteResult> WriteRecordAsync(
