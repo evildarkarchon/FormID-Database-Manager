@@ -28,35 +28,6 @@ internal enum UpdateMode
 }
 
 /// <summary>
-///     A stored FormID row read from the FormID Record Store.
-/// </summary>
-/// <param name="Plugin">The Plugin value stored with the row.</param>
-/// <param name="FormId">The FormID value stored with the row.</param>
-/// <param name="Entry">The Entry value stored with the row.</param>
-internal readonly record struct FormIdStoredRecord(string? Plugin, string? FormId, string? Entry);
-
-/// <summary>
-///     Query parameters for reading FormID records from the store.
-/// </summary>
-internal sealed record FormIdRecordQuery
-{
-    /// <summary>
-    ///     A query that returns all records for the store's GameRelease table.
-    /// </summary>
-    public static FormIdRecordQuery All { get; } = new();
-
-    /// <summary>
-    ///     Optional case-insensitive Plugin filter.
-    /// </summary>
-    public string? PluginName { get; init; }
-
-    /// <summary>
-    ///     Optional exact FormID filter.
-    /// </summary>
-    public string? FormId { get; init; }
-}
-
-/// <summary>
 ///     Result of writing one Plugin's FormID records into the store.
 /// </summary>
 /// <param name="RecordCount">The number of FormID records inserted for the Plugin.</param>
@@ -240,71 +211,6 @@ internal sealed class FormIdRecordStore : IFormIdRecordStoreSession
 
             throw;
         }
-    }
-
-    /// <summary>
-    ///     Reads records from the store's GameRelease table using store-owned query behavior.
-    /// </summary>
-    /// <param name="query">The query filter to apply.</param>
-    /// <param name="cancellationToken">Token to monitor for cancellation.</param>
-    /// <returns>The matching records in insertion order.</returns>
-    public async Task<IReadOnlyList<FormIdStoredRecord>> ReadRecordsAsync(
-        FormIdRecordQuery query,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-
-        var records = new List<FormIdStoredRecord>();
-        await using var command = _connection.CreateCommand();
-        var filters = new List<string>();
-
-        if (!string.IsNullOrWhiteSpace(query.PluginName))
-        {
-            filters.Add("plugin COLLATE NOCASE = @plugin");
-            command.Parameters.AddWithValue("@plugin", query.PluginName);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query.FormId))
-        {
-            filters.Add("formid = @formid");
-            command.Parameters.AddWithValue("@formid", query.FormId);
-        }
-
-        var whereClause = filters.Count > 0 ? $" WHERE {string.Join(" AND ", filters)}" : string.Empty;
-        command.CommandText = $"SELECT plugin, formid, entry FROM {_tableName}{whereClause} ORDER BY id";
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            records.Add(new FormIdStoredRecord(
-                GetNullableString(reader, 0),
-                GetNullableString(reader, 1),
-                GetNullableString(reader, 2)));
-        }
-
-        return records;
-    }
-
-    /// <summary>
-    ///     Reads the distinct Plugins that currently have at least one stored FormID record.
-    /// </summary>
-    /// <param name="cancellationToken">Token to monitor for cancellation.</param>
-    /// <returns>A case-insensitive set of Plugin names.</returns>
-    public async Task<IReadOnlySet<string>> ReadPluginsWithEntriesAsync(CancellationToken cancellationToken = default)
-    {
-        var plugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        await using var command = _connection.CreateCommand();
-        command.CommandText =
-            $"SELECT DISTINCT plugin FROM {_tableName} WHERE plugin IS NOT NULL ORDER BY plugin COLLATE NOCASE";
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            plugins.Add(reader.GetString(0));
-        }
-
-        return plugins;
     }
 
     /// <summary>
@@ -692,11 +598,6 @@ internal sealed class FormIdRecordStore : IFormIdRecordStoreSession
             UpdateMode.ReplacePluginRecords => true,
             _ => throw new ArgumentOutOfRangeException(nameof(updateMode), updateMode, "Unsupported update mode.")
         };
-    }
-
-    private static string? GetNullableString(SqliteDataReader reader, int ordinal)
-    {
-        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
     }
 
     private SqliteCommand CreateTargetInsertCommand(SqliteTransaction transaction)

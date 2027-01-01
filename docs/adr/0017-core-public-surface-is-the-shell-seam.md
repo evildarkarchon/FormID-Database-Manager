@@ -96,6 +96,10 @@ ADR-0013 and ADR-0014 left WinUI's `InternalsVisibleTo` access open as a separat
   > production projects from `FormID Database Manager.slnx`; `WinUiPlatformServiceSourceTests` is replaced by live
   > headless/runtime tests plus `AvaloniaShellArchitectureTests` at WinUI cutover.
 
+  > *Note (2027-01-01):* As an explicit, narrow Store-boundary exception recorded in ADR-0001 (#186),
+  > `CoreProjectBoundaryTests` asserts that the retired `FormIdStoredRecord` and `FormIdRecordQuery` types do not exist
+  > in Core alongside its live reflection pin on `FormIdRecordStore`'s surface.
+
 ## Considered options
 
 - **Remove WinUI's `InternalsVisibleTo` but leave the 24 pipeline types `public` as a headless library API.** Rejected.

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
+using FormID_Database_Manager.Tests.Helpers;
 using FormID_Database_Manager.TestUtilities.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
@@ -68,44 +69,26 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
 
         Assert.True(File.Exists(databasePath));
 
-        var inspectionConnectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false
-        }.ToString();
-        await using (var connection = new SqliteConnection(inspectionConnectionString))
-        {
-            await connection.OpenAsync(TestContext.Current.CancellationToken);
-            await using var statisticsCommand = connection.CreateCommand();
-            statisticsCommand.CommandText = "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = @tableName";
-            statisticsCommand.Parameters.AddWithValue("@tableName", GameRelease.SkyrimSE.ToString());
+        var inspector = new FormIdDatabaseInspector(databasePath);
 
-            // A new store's indexes lack statistics, so the real PRAGMA optimize populates sqlite_stat1.
-            var statisticsCount = Convert.ToInt32(
-                await statisticsCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-            Assert.True(statisticsCount > 0);
-        }
+        // A new store's indexes lack statistics, so the real PRAGMA optimize populates sqlite_stat1.
+        Assert.True(await inspector.HasOptimizationStatisticsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken));
 
-        await using (var store = await FormIdRecordStore.OpenAsync(
-                         databasePath,
-                         GameRelease.SkyrimSE,
-                         TestContext.Current.CancellationToken))
-        {
-            var storedRecords = await store.ReadRecordsAsync(
-                FormIdRecordQuery.All,
-                TestContext.Current.CancellationToken);
+        var storedRecords = await inspector.ReadRecordsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
-            Assert.Equal(
-                [
-                    new FormIdStoredRecord("PluginA.esp", "000001", "First Entry"),
-                    new FormIdStoredRecord("PluginA.esp", "000002", "Second Entry"),
-                    new FormIdStoredRecord("PluginB.esm", "000003", "Third Entry")
-                ],
-                storedRecords
-                    .OrderBy(record => record.Plugin, StringComparer.Ordinal)
-                    .ThenBy(record => record.FormId, StringComparer.Ordinal));
-        }
+        Assert.Equal(
+            [
+                new PersistedFormIdRecord("PluginA.esp", "000001", "First Entry"),
+                new PersistedFormIdRecord("PluginA.esp", "000002", "Second Entry"),
+                new PersistedFormIdRecord("PluginB.esm", "000003", "Third Entry")
+            ],
+            storedRecords
+                .OrderBy(record => record.Plugin, StringComparer.Ordinal)
+                .ThenBy(record => record.FormId, StringComparer.Ordinal));
 
         // An appending run of fewer than a thousand rows reports only the opening and the finished import: no counter
         // update falls due, and append mode names no Plugin.
@@ -170,14 +153,10 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
         Assert.Equal(expectedDatabasePath, viewModel.DatabasePath);
         Assert.True(File.Exists(expectedDatabasePath), $"Expected the run to create {expectedDatabasePath}.");
 
-        await using var store = await FormIdRecordStore.OpenAsync(
-            expectedDatabasePath,
+        var storedRecords = await new FormIdDatabaseInspector(expectedDatabasePath).ReadRecordsAsync(
             GameRelease.SkyrimSE,
             TestContext.Current.CancellationToken);
-        var storedRecords = await store.ReadRecordsAsync(
-            FormIdRecordQuery.All,
-            TestContext.Current.CancellationToken);
-        Assert.Equal([new FormIdStoredRecord("PluginA.esp", "000001", "First Entry")], storedRecords);
+        Assert.Equal([new PersistedFormIdRecord("PluginA.esp", "000001", "First Entry")], storedRecords);
     }
 
     /// <summary>
@@ -217,28 +196,26 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             progress,
             TestContext.Current.CancellationToken);
 
+        var inspector = new FormIdDatabaseInspector(databasePath);
+
         // The run withholds its outcome until explicit optimization has succeeded, so statistics are already
         // observable by the time the caller has anything to report.
-        Assert.True(HasStoreStatistics(databasePath, GameRelease.SkyrimSE));
+        Assert.True(await inspector.HasOptimizationStatisticsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken));
 
-        await using (var store = await FormIdRecordStore.OpenAsync(
-                         databasePath,
-                         GameRelease.SkyrimSE,
-                         TestContext.Current.CancellationToken))
-        {
-            var storedRecords = await store.ReadRecordsAsync(
-                FormIdRecordQuery.All,
-                TestContext.Current.CancellationToken);
+        var storedRecords = await inspector.ReadRecordsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
-            Assert.Equal(
-                [
-                    new FormIdStoredRecord(
-                        pluginName,
-                        sourceRecord.FormKey.ID.ToString("X6"),
-                        "NPC_Selected")
-                ],
-                storedRecords);
-        }
+        Assert.Equal(
+            [
+                new PersistedFormIdRecord(
+                    pluginName,
+                    sourceRecord.FormKey.ID.ToString("X6"),
+                    "NPC_Selected")
+            ],
+            storedRecords);
 
         var ingested = Assert.IsType<IngestedPlugin>(
             Assert.Single(Assert.IsType<PluginRunOutcome>(outcome).Report.Outcomes));
@@ -249,28 +226,6 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
         Assert.All(
             reports,
             reported => Assert.True(reported is PreparingLoadOrder or IngestingPlugin));
-    }
-
-    /// <summary>
-    ///     Inspects whether explicit optimization has populated SQLite statistics for the selected GameRelease table.
-    /// </summary>
-    /// <param name="databasePath">The Processing Run database path.</param>
-    /// <param name="gameRelease">The selected GameRelease table.</param>
-    /// <returns><see langword="true" /> when optimization statistics are already observable.</returns>
-    private static bool HasStoreStatistics(string databasePath, GameRelease gameRelease)
-    {
-        var connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadOnly,
-            Pooling = false
-        }.ToString();
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = @tableName";
-        command.Parameters.AddWithValue("@tableName", gameRelease.ToString());
-        return Convert.ToInt32(command.ExecuteScalar()) > 0;
     }
 
     /// <summary>

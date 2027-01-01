@@ -41,7 +41,11 @@ renaming Core members or changing project boundaries. In particular:
   `InternalsVisibleTo` only to `FormID Database Manager.Avalonia.Tests`.
 - Core must remain independent of Avalonia, WinUI (`Microsoft.WindowsAppSDK`, `Microsoft.UI`), WPF
   (`PresentationFramework`, `System.Windows`), and WinForms (`System.Windows.Forms`).
-- `FormIdRecordStore.cs` is the only production source file that may reference `Microsoft.Data.Sqlite`.
+- `FormIdRecordStore.cs` is the only production source file that may reference `Microsoft.Data.Sqlite`. Reflection
+  pins `FormIdRecordStore`'s non-private instance surface 1:1 to `IFormIdRecordStoreSession` (`WritePluginAsync`,
+  explicit `IFormIdTextRowWriter.WriteTextRowsAsync`, `OptimizeAsync`, and `DisposeAsync`), pins its non-private
+  static methods strictly to `OpenAsync` and `RunGuardedTransactionAsync`, and asserts `FormIdStoredRecord` and
+  `FormIdRecordQuery` do not exist in Core (ADR-0001).
 - `ProcessingRun` owns Store opening, optimization, and disposal; `PluginIngestion` owns load-order, Plugin reader, and
   Data-path adapters.
 - Only 6 Core adapter files (`EntryExtraction.cs`, `GameInstallationProbe.cs`, `GameLoadOrderEnvironment.cs`,
@@ -122,8 +126,10 @@ renaming Core members or changing project boundaries. In particular:
   chooses its message list; the Game Context sink adapter that `UserWorkflow` composes performs every ViewModel
   write. Test Game Context wording only in `GameContextPresentationTests`. `GameContextTests` record what the sink
   receives.
-- Open databases through `FormIdRecordStore.OpenAsync`. Use raw SQLite only for workload generation, failure
-  injection, or persisted-state inspection.
+- Open databases through `FormIdRecordStore.OpenAsync`. In tests, verify persisted rows and SQLite metadata
+  (tables, indexes, `sqlite_stat1` statistics, `PRAGMA journal_mode`) through `FormIdDatabaseInspector`
+  (`FormID_Database_Manager.Tests.Helpers`, unpooled `SqliteOpenMode.ReadOnly`); use raw SQLite only for
+  write-side schema setup, failure injection, raw workloads, or persistent timeout-bound concurrent reader tests.
 - Tests must not depend on an installed game. Supply an in-memory `IGameInstallationProbe`.
 - Name tests `MethodName_StateUnderTest_ExpectedBehavior`.
 - Database, Integration, and Performance test collections in `FormID Database Manager.Tests` run without

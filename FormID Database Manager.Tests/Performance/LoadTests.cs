@@ -7,12 +7,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Helpers;
 using FormID_Database_Manager.TestUtilities;
 using FormID_Database_Manager.TestUtilities.Builders;
 using FormID_Database_Manager.TestUtilities.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
-using Microsoft.Data.Sqlite;
 using Mutagen.Bethesda;
 using Xunit;
 
@@ -80,12 +80,11 @@ public class LoadTests : IDisposable
         _output.WriteLine($"Average time per plugin: {stopwatch.Elapsed.TotalMilliseconds / pluginCount:F2} ms");
 
         // Verify all plugins were processed
-        await using var conn = new SqliteConnection($"Data Source={dbPath}");
-        await conn.OpenAsync();
-        await using var cmd = new SqliteCommand($"SELECT COUNT(DISTINCT plugin) FROM {GameRelease.SkyrimSE}", conn);
-        var processedCount = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        var processedPlugins = await new FormIdDatabaseInspector(dbPath).ReadDistinctPluginsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
-        Assert.Equal(pluginCount, processedCount);
+        Assert.Equal(pluginCount, processedPlugins.Count);
     }
 
     [ManualPerformanceFact]
@@ -125,10 +124,9 @@ public class LoadTests : IDisposable
         _output.WriteLine($"Processed {formIdCount} FormIDs in {stopwatch.Elapsed.TotalSeconds:F2} seconds");
         _output.WriteLine($"Processing rate: {formIdCount / stopwatch.Elapsed.TotalSeconds:F0} FormIDs/second");
 
-        await using var conn = new SqliteConnection($"Data Source={dbPath}");
-        await conn.OpenAsync(TestContext.Current.CancellationToken);
-        await using var countCmd = new SqliteCommand($"SELECT COUNT(*) FROM {GameRelease.SkyrimSE}", conn);
-        var actualCount = Convert.ToInt64(await countCmd.ExecuteScalarAsync());
+        var actualCount = await new FormIdDatabaseInspector(dbPath).CountRecordsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
         Assert.True(actualCount > 0, "No records were inserted");
         _output.WriteLine($"Actually inserted: {actualCount} records");
@@ -204,10 +202,9 @@ public class LoadTests : IDisposable
             // since SQLite's locking behavior is expected
         }
 
-        await using var conn = new SqliteConnection($"Data Source={dbPath}");
-        await conn.OpenAsync();
-        await using var cmd = new SqliteCommand($"SELECT COUNT(*) FROM {GameRelease.SkyrimSE}", conn);
-        var totalRecords = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        var totalRecords = await new FormIdDatabaseInspector(dbPath).CountRecordsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
         // Due to SQLite locking, we may not get all records inserted
         // As long as we got at least 50% of expected records, consider it a success
