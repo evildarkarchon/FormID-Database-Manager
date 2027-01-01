@@ -73,6 +73,12 @@ renaming Core members or changing project boundaries. In particular:
 - Projected `MainWindowViewModel` state, `FilteredPlugins`, `PluginListItem` (`Name`/`IsSelected`), and Message Lists
   are read-only to consumers; `MainWindowViewModel.Plugins` is `internal IReadOnlyList<PluginListItem>` so
   `FilteredPlugins` is the sole public read-only Plugin collection on Core's shell seam (ADR-0014, ADR-0017).
+  `MainWindowViewModel`'s writable shell seam is pinned by reflection to the exact closed set of public-settable
+  properties (`DryRun`, `PluginFilter`, and `UpdateMode`), while `DatabasePath` and `FormIdListPath` use
+  `public get` / `internal set` (so desktop shells can only bind them one-way), `SelectedDetectedDirectory`
+  (`private set`) projects exact ordinal membership in `DetectedDirectories` atomically inside
+  `MainWindowViewModel` so desktop shells bind detected-directory dropdowns directly without code-behind matching,
+  and the zero-caller `IsGameSelected` and `HasMultipleDirectories` flags are retired (#183, #184).
 
 ## Engineering conventions
 

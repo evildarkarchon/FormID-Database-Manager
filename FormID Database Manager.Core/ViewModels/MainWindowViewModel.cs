@@ -22,7 +22,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly ActivityProjectionChannel _runActivityChannel;
     private readonly ActivityProjectionChannel _scanActivityChannel;
 
-    [ObservableProperty] private string _databasePath = string.Empty;
+    private string _databasePath = string.Empty;
 
     /// <summary>
     ///     Whether the next Processing Run should report what it would do instead of doing it.
@@ -41,7 +41,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     private bool _filterDirty;
 
-    [ObservableProperty] private string _formIdListPath = string.Empty;
+    private string _formIdListPath = string.Empty;
 
     /// <summary>
     ///     The Information Message List, written only through <see cref="AddMessage" /> and
@@ -50,7 +50,6 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly ObservableCollection<string> _informationMessages = [];
 
     private bool _isApplyingFilter;
-    private bool _isApplyingGameContextProjection;
 
     [ObservableProperty] private string _pluginFilter = string.Empty;
 
@@ -96,13 +95,6 @@ public partial class MainWindowViewModel : ObservableObject
             .ToList()
             .AsReadOnly();
 
-        _detectedDirectories.CollectionChanged += (_, _) =>
-        {
-            if (!_isApplyingGameContextProjection)
-            {
-                OnPropertyChanged(nameof(HasMultipleDirectories));
-            }
-        };
         // The Message List collections are readonly and never replaced, so one subscription for the ViewModel's
         // lifetime keeps each Has*Messages flag current; no replacement hook has to move it (ADR-0014).
         _errorMessages.CollectionChanged += OnErrorMessagesCollectionChanged;
@@ -129,13 +121,43 @@ public partial class MainWindowViewModel : ObservableObject
     public string GameDirectory { get; private set; } = string.Empty;
 
     /// <summary>
+    ///     Gets the projected directory from <see cref="DetectedDirectories" /> that matches the active game directory
+    ///     verbatim (<see cref="StringComparison.Ordinal" />), or <see langword="null" /> when no directory is selected
+    ///     or the active directory is a custom path outside <see cref="DetectedDirectories" />.
+    /// </summary>
+    public string? SelectedDetectedDirectory { get; private set; }
+
+    /// <summary>
     ///     Gets the projected GameRelease.
     /// </summary>
     public GameRelease? SelectedGame { get; private set; }
 
-    public bool IsGameSelected => SelectedGame.HasValue;
+    /// <summary>
+    ///     Gets the SQLite database file path chosen for the next Processing Run.
+    /// </summary>
+    /// <remarks>
+    ///     Set internally by Core (<see cref="UserWorkflow" /> file pickers and
+    ///     <see cref="ViewModelProcessingRunControlSink" /> default-path publication under ADR-0014); desktop shells
+    ///     can only read and bind it one-way (ADR-0017).
+    /// </remarks>
+    public string DatabasePath
+    {
+        get => _databasePath;
+        internal set => SetProperty(ref _databasePath, value);
+    }
 
-    public bool HasMultipleDirectories => DetectedDirectories.Count > 1;
+    /// <summary>
+    ///     Gets the optional FormID text file path chosen for the next Processing Run.
+    /// </summary>
+    /// <remarks>
+    ///     Set internally by Core (<see cref="UserWorkflow" /> file pickers); desktop shells can only read and bind it
+    ///     one-way (ADR-0017).
+    /// </remarks>
+    public string FormIdListPath
+    {
+        get => _formIdListPath;
+        internal set => SetProperty(ref _formIdListPath, value);
+    }
 
     /// <summary>
     ///     Gets the read-only Error Message List. Writers append through <see cref="AddMessage" /> and start over through
@@ -364,45 +386,52 @@ public partial class MainWindowViewModel : ObservableObject
         AdvancedMode advancedMode)
     {
         var presentationDirectory = gameDirectory ?? string.Empty;
+        var presentationSelectedDetectedDirectory =
+            !string.IsNullOrEmpty(gameDirectory) &&
+            availableDirectories.Contains(gameDirectory, StringComparer.Ordinal)
+                ? gameDirectory
+                : null;
         var presentationAdvancedMode = advancedMode == Services.AdvancedMode.On;
         var selectedGameChanged = SelectedGame != selectedGame;
         var gameDirectoryChanged = !string.Equals(GameDirectory, presentationDirectory, StringComparison.Ordinal);
+        var selectedDetectedDirectoryChanged = !string.Equals(
+            SelectedDetectedDirectory,
+            presentationSelectedDetectedDirectory,
+            StringComparison.Ordinal);
         var availableDirectoriesChanged = !_detectedDirectories.SequenceEqual(availableDirectories);
         var advancedModeChanged = AdvancedMode != presentationAdvancedMode;
 
-        // Update every backing value before notifications so observers always read one complete snapshot.
+        // Update every backing value before mutating DetectedDirectories or raising notifications so both
+        // CollectionChanged and PropertyChanged observers always read one complete snapshot.
         SelectedGame = selectedGame;
         GameDirectory = presentationDirectory;
+        SelectedDetectedDirectory = presentationSelectedDetectedDirectory;
         AdvancedMode = presentationAdvancedMode;
 
         if (availableDirectoriesChanged)
         {
-            _isApplyingGameContextProjection = true;
-            try
+            _detectedDirectories.Clear();
+            foreach (var availableDirectory in availableDirectories)
             {
-                _detectedDirectories.Clear();
-                foreach (var availableDirectory in availableDirectories)
-                {
-                    _detectedDirectories.Add(availableDirectory);
-                }
+                _detectedDirectories.Add(availableDirectory);
             }
-            finally
-            {
-                _isApplyingGameContextProjection = false;
-            }
-
-            OnPropertyChanged(nameof(HasMultipleDirectories));
         }
 
         if (selectedGameChanged)
         {
             OnPropertyChanged(nameof(SelectedGame));
-            OnPropertyChanged(nameof(IsGameSelected));
         }
 
         if (gameDirectoryChanged)
         {
             OnPropertyChanged(nameof(GameDirectory));
+        }
+
+        // Re-notify after repopulation when a non-null selection survived so bound dropdowns (such as Avalonia's
+        // ComboBox) restore SelectedItem after the ItemsSource Reset clears it.
+        if (selectedDetectedDirectoryChanged || (availableDirectoriesChanged && SelectedDetectedDirectory is not null))
+        {
+            OnPropertyChanged(nameof(SelectedDetectedDirectory));
         }
 
         if (advancedModeChanged)

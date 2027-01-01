@@ -217,6 +217,7 @@ public class CoreProjectBoundaryTests
     [Theory]
     [InlineData(nameof(MainWindowViewModel.SelectedGame))]
     [InlineData(nameof(MainWindowViewModel.GameDirectory))]
+    [InlineData(nameof(MainWindowViewModel.SelectedDetectedDirectory))]
     [InlineData(nameof(MainWindowViewModel.AdvancedMode))]
     [InlineData(nameof(MainWindowViewModel.DetectedDirectories))]
     [InlineData(nameof(MainWindowViewModel.FilteredPlugins))]
@@ -237,6 +238,48 @@ public class CoreProjectBoundaryTests
         Assert.True(property.GetMethod.IsPublic);
         // Reflection includes private accessors, which let the ViewModel apply projections without exposing a writer.
         Assert.True(property.SetMethod is null or { IsPrivate: true });
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="MainWindowViewModel" /> exposes public setters strictly for its closed set of
+    ///     interactive run-input properties (<see cref="MainWindowViewModel.DryRun" />,
+    ///     <see cref="MainWindowViewModel.PluginFilter" />, and <see cref="MainWindowViewModel.UpdateMode" />), while
+    ///     <see cref="MainWindowViewModel.DatabasePath" /> and <see cref="MainWindowViewModel.FormIdListPath" /> expose
+    ///     public getters with <c>internal</c> setters so desktop shells can only read and bind them one-way (ADR-0017).
+    /// </summary>
+    [Fact]
+    public void MainWindowViewModel_WritableShellSeam_AllowsOnlyInteractiveInputPublicSettersAndInternalPathSetters()
+    {
+        var publicProperties = typeof(MainWindowViewModel)
+            .GetProperties(BindingFlags.Instance | BindingFlags.Public);
+
+        var publicSettableProperties = publicProperties
+            .Where(static property => property.SetMethod is { IsPublic: true })
+            .Select(static property => property.Name)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        string[] expectedPublicSettableProperties =
+        [
+            nameof(MainWindowViewModel.DryRun),
+            nameof(MainWindowViewModel.PluginFilter),
+            nameof(MainWindowViewModel.UpdateMode)
+        ];
+        Assert.Equal(expectedPublicSettableProperties, publicSettableProperties);
+
+        string[] expectedInternalSetterPathProperties =
+        [
+            nameof(MainWindowViewModel.DatabasePath),
+            nameof(MainWindowViewModel.FormIdListPath)
+        ];
+        foreach (var propertyName in expectedInternalSetterPathProperties)
+        {
+            var property = Assert.Single(publicProperties, candidate => candidate.Name == propertyName);
+            Assert.NotNull(property.GetMethod);
+            Assert.True(property.GetMethod.IsPublic);
+            Assert.NotNull(property.SetMethod);
+            Assert.True(property.SetMethod.IsAssembly);
+        }
     }
 
     /// <summary>

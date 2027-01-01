@@ -26,8 +26,10 @@ internal sealed class ViewModelGameContextSink(MainWindowViewModel viewModel) : 
 {
     /// <inheritdoc />
     /// <remarks>
-    ///     One projection call carries all four shown fields, so observers never see fields from two states. The
-    ///     Plugin List Source is not shown, and the ViewModel's own dispatch handles a call from off the UI thread.
+    ///     One projection call carries the shown <see cref="GameContextState" /> fields so the ViewModel can project
+    ///     them alongside the derived <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> atomically, ensuring
+    ///     observers never see fields from two states. The Plugin List Source is not shown, and the ViewModel's own
+    ///     dispatch handles a call from off the UI thread.
     /// </remarks>
     public void ReportState(GameContextState state)
     {

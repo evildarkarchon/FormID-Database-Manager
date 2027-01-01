@@ -24,6 +24,7 @@ public sealed class ViewModelGameContextSinkTests
 {
     private const string GameDirectory = @"C:\Games\Skyrim";
     private const string SecondDirectory = @"D:\Games\Skyrim";
+    private const string CustomDirectory = @"E:\Modded\Skyrim Custom";
 
     private readonly ViewModelGameContextSink _sut;
     private readonly MainWindowViewModel _viewModel = new(new SynchronousThreadDispatcher());
@@ -34,15 +35,16 @@ public sealed class ViewModelGameContextSinkTests
     }
 
     /// <summary>
-    ///     Verifies that every shown field of a reported Game Context state reaches the ViewModel's projection, and that
-    ///     a later state clearing the selection replaces it whole.
+    ///     Verifies that every shown field of a reported Game Context state (including the derived
+    ///     <see cref="MainWindowViewModel.SelectedDetectedDirectory" />) reaches the ViewModel's projection across
+    ///     matched, custom-directory, and cleared states.
     /// </summary>
     /// <remarks>
-    ///     Advanced Mode is on in both states so all four projected fields differ from the ViewModel's defaults, and so
-    ///     the cleared state shows that clearing the selection does not reset the mode.
+    ///     Advanced Mode is on in every state so all projected fields differ from the ViewModel's defaults, and so the
+    ///     cleared state shows that clearing the selection does not reset the mode.
     /// </remarks>
     [Fact]
-    public void ReportState_CompleteThenClearedState_ReplacesTheViewModelProjectionWhole()
+    public void ReportState_MatchedCustomAndClearedStates_ReplacesTheViewModelProjectionWhole()
     {
         _sut.ReportState(new GameContextState(
             GameRelease.SkyrimSE,
@@ -53,6 +55,20 @@ public sealed class ViewModelGameContextSinkTests
 
         Assert.Equal(GameRelease.SkyrimSE, _viewModel.SelectedGame);
         Assert.Equal(GameDirectory, _viewModel.GameDirectory);
+        Assert.Equal(GameDirectory, _viewModel.SelectedDetectedDirectory);
+        Assert.Equal([GameDirectory, SecondDirectory], _viewModel.DetectedDirectories);
+        Assert.True(_viewModel.AdvancedMode);
+
+        _sut.ReportState(new GameContextState(
+            GameRelease.SkyrimSE,
+            CustomDirectory,
+            PluginListSource.Create(GameRelease.SkyrimSE, CustomDirectory),
+            [GameDirectory, SecondDirectory],
+            AdvancedMode.On));
+
+        Assert.Equal(GameRelease.SkyrimSE, _viewModel.SelectedGame);
+        Assert.Equal(CustomDirectory, _viewModel.GameDirectory);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
         Assert.Equal([GameDirectory, SecondDirectory], _viewModel.DetectedDirectories);
         Assert.True(_viewModel.AdvancedMode);
 
@@ -60,6 +76,7 @@ public sealed class ViewModelGameContextSinkTests
 
         Assert.Null(_viewModel.SelectedGame);
         Assert.Empty(_viewModel.GameDirectory);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
         Assert.Empty(_viewModel.DetectedDirectories);
         Assert.True(_viewModel.AdvancedMode);
     }
