@@ -56,7 +56,7 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             ],
             TestContext.Current.CancellationToken);
 
-        var executor = new ProcessingRunExecutor();
+        var executor = CreateTextFileRunExecutor();
         var reports = new List<ProcessingRunProgress>();
         var progress = new SynchronousProgress<ProcessingRunProgress>(reports.Add);
         var request = new FormIdTextProcessingRunRequest(
@@ -137,7 +137,7 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             new Mock<IFileDialogService>(MockBehavior.Strict).Object,
             new GameInstallations(new InMemoryGameInstallationProbe()),
             new PluginList(new NoDiscoveryGameLoadOrders()),
-            new ProcessingRunExecutor(),
+            CreateTextFileRunExecutor(),
             defaultDatabaseRoot);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         Assert.False(Directory.Exists(defaultDatabaseRoot));
@@ -226,6 +226,18 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
         Assert.All(
             reports,
             reported => Assert.True(reported is PreparingLoadOrder or IngestingPlugin));
+    }
+
+    /// <summary>
+    ///     Composes a real FormID text-file executor whose Plugin Ingestion fails loudly if touched, proving text-file
+    ///     runs never consult Plugin Ingestion or Mutagen.
+    /// </summary>
+    private static ProcessingRunExecutor CreateTextFileRunExecutor()
+    {
+        return new ProcessingRunExecutor(
+            new UnexpectedPluginIngestion(),
+            new FormIdTextIngestion(),
+            new FormIdRecordStoreSessionOpener());
     }
 
     /// <summary>
