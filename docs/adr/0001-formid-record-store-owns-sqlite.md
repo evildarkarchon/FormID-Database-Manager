@@ -92,3 +92,9 @@ Store's own read code.
   ADR-0017's general rule against retired-type tombstones (#186).
 - Processing Runs continue to observe explicit optimization success, failure, and cancellation semantics.
 - Tests that need SQLite implementation access must remain inspection or workload clients rather than alternate setup owners.
+
+> *Note (2027-01-01):* The test-only parameterless constructors `ProcessingRunExecutor()` and `PluginIngestion()` are
+> retired (#192), leaving `UserWorkflow.Create` as the sole production composition site. `CoreProjectBoundaryTests`
+> removes `ProcessingRun.cs` from the `new FormIdTextIngestion(` production-source allowlist so `UserWorkflow.cs` alone
+> remains, and verifies `UserWorkflow.cs` is likewise the sole production caller constructing `ProcessingRunExecutor`
+> and `PluginIngestion` alongside reflection pins on their constructor sets (ADR-0017).

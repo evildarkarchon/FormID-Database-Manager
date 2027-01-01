@@ -195,3 +195,12 @@ from WinUI-specific phrasing to a framework-neutral desktop shell contract:
 > shells bind detected-directory dropdowns directly without code-behind matching; and the zero-caller public flags
 > `IsGameSelected` and `HasMultipleDirectories` (together with the unreachable `_detectedDirectories.CollectionChanged`
 > listener and projection-guard field) are retired.
+
+> *Note (2027-01-01):* The zero-production-caller parameterless constructors `ProcessingRunExecutor()` and
+> `PluginIngestion()` are retired (#192), eliminating the `ProcessingRun.cs` allowlist exception in
+> `CoreProjectBoundaryTests` so `UserWorkflow.cs` (`UserWorkflow.Create`) is pinned as the sole production caller
+> constructing `FormIdTextIngestion`, `ProcessingRunExecutor`, and `PluginIngestion` (ADR-0001). Reflection pins
+> `ProcessingRunExecutor` to its single `internal` three-dependency constructor
+> (`IPluginIngestion`, `IFormIdTextIngestion`, `IFormIdRecordStoreSessionOpener`) in `CoreProjectBoundaryTests` and
+> `PluginIngestion` to its exact two `internal` constructors (`(IGameLoadOrders)` and
+> `(IGameLoadOrders, IPluginReader)`) in `GameLoadOrdersArchitectureTests`.

@@ -25,22 +25,6 @@ internal sealed class ProcessingRunExecutor : IProcessingRunExecutor
     private readonly IFormIdRecordStoreSessionOpener _recordStoreOpener;
 
     /// <summary>
-    ///     Creates the production Processing Run module with aggregate Plugin Ingestion, FormID Text Ingestion, and
-    ///     Store session ownership.
-    /// </summary>
-    /// <remarks>
-    ///     Production composes the executor in <see cref="UserWorkflow.Create" />; only tests that want the real
-    ///     collaborators use this constructor.
-    /// </remarks>
-    public ProcessingRunExecutor()
-        : this(
-            new PluginIngestion(),
-            new FormIdTextIngestion(),
-            new FormIdRecordStoreSessionOpener())
-    {
-    }
-
-    /// <summary>
     ///     Creates a Processing Run executor from its ingestion modules and run-scoped Store seam.
     /// </summary>
     /// <param name="pluginIngestion">The complete selected-Plugin operation.</param>

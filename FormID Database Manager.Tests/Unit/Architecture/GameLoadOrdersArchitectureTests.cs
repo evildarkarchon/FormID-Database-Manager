@@ -121,9 +121,9 @@ public sealed class GameLoadOrdersArchitectureTests
     }
 
     /// <summary>
-    ///     Pins the production composition entry point that pairs the highest Game Load Orders seam with the production
-    ///     Plugin reader without exposing either dependency to Processing Run, and pins Plugin Ingestion's widest
-    ///     constructor to exactly Game Load Orders and the Plugin reader (ADR-0015).
+    ///     Pins <see cref="PluginIngestion" /> to its exact two internal constructors: the production composition entry
+    ///     point pairing <see cref="IGameLoadOrders" /> with the production Plugin reader, and the two-dependency seam
+    ///     taking <see cref="IGameLoadOrders" /> and <see cref="IPluginReader" /> (ADR-0008, ADR-0015, ADR-0017).
     /// </summary>
     [Fact]
     public void PluginIngestionProductionComposition_HighestGameLoadOrdersSeam_HasMatchedEntryPoint()
@@ -131,13 +131,16 @@ public sealed class GameLoadOrdersArchitectureTests
         var constructors = typeof(PluginIngestion).GetConstructors(
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         var parameterLists = constructors
-            .Select(constructor => constructor.GetParameters().Select(parameter => parameter.ParameterType).ToArray())
+            .Select(static constructor =>
+                constructor.GetParameters().Select(static parameter => parameter.ParameterType).ToArray())
+            .OrderBy(static parameters => parameters.Length)
             .ToArray();
 
-        var widest = parameterLists.MaxBy(parameters => parameters.Length);
-
-        Assert.Contains(parameterLists, parameters => parameters.SequenceEqual([typeof(IGameLoadOrders)]));
-        Assert.Equal([typeof(IGameLoadOrders), typeof(IPluginReader)], widest);
+        Assert.All(constructors, static constructor => Assert.True(constructor.IsAssembly));
+        Assert.Collection(
+            parameterLists,
+            parameters => Assert.Equal([typeof(IGameLoadOrders)], parameters),
+            parameters => Assert.Equal([typeof(IGameLoadOrders), typeof(IPluginReader)], parameters));
     }
 
     /// <summary>

@@ -850,8 +850,7 @@ public class CoreProjectBoundaryTests
 
     /// <summary>
     ///     Verifies FormID Text Ingestion has one implementation, constructed only by the User Workflow's production
-    ///     composition and the executor's test-only parameterless constructor, and that the Processing Run does not
-    ///     read FormID text files itself (ADR-0001).
+    ///     composition, and that the Processing Run does not read FormID text files itself (ADR-0001).
     /// </summary>
     [Fact]
     public void CoreServices_FormIdTextIngestion_IsComposedByUserWorkflowAndOwnsTextFileReading()
@@ -873,18 +872,60 @@ public class CoreProjectBoundaryTests
             File.ReadAllText(Path.Combine(coreProjectDirectory, "Services", "ProcessingRun.cs"));
 
         Assert.Equal([typeof(FormIdTextIngestion)], implementations);
-        // ProcessingRun.cs constructs it only in the parameterless constructor tests use; production composes the
-        // executor in UserWorkflow.Create.
         Assert.Equal(
-            [
-                Path.Combine("FormID Database Manager.Core", "Services", "ProcessingRun.cs"),
-                Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")
-            ],
+            [Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")],
             constructingSources);
         Assert.All(
             ["FileInfo", "FileStream", "StreamReader"],
             fileReadingMember =>
                 Assert.DoesNotContain(fileReadingMember, processingRunSource, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="UserWorkflow.Create" /> is the sole production site constructing
+    ///     <see cref="ProcessingRunExecutor" /> and <see cref="PluginIngestion" /> (ADR-0017).
+    /// </summary>
+    /// <param name="constructionExpression">The collaborator construction call scanned across production sources.</param>
+    [Theory]
+    [InlineData("new ProcessingRunExecutor(")]
+    [InlineData("new PluginIngestion(")]
+    public void ProductionSources_ProcessingRunAndPluginIngestionComposition_HappensOnlyInUserWorkflow(
+        string constructionExpression)
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var constructingSources = GetProductionProjectDirectories(repositoryRoot)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
+            .Where(path => !IsBuildOutput(path))
+            .Where(path => File.ReadAllText(path).Contains(constructionExpression, StringComparison.Ordinal))
+            .Select(path => Path.GetRelativePath(repositoryRoot, path))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(
+            [Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")],
+            constructingSources);
+    }
+
+    /// <summary>
+    ///     Pins <see cref="ProcessingRunExecutor" /> to its single internal three-dependency constructor, ensuring no
+    ///     test-only parameterless constructor bypasses <see cref="UserWorkflow.Create" /> composition (ADR-0001,
+    ///     ADR-0017).
+    /// </summary>
+    [Fact]
+    public void ProcessingRunExecutor_Constructors_HasSingleInternalDependencyConstructor()
+    {
+        var constructors = typeof(ProcessingRunExecutor).GetConstructors(
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        var constructor = Assert.Single(constructors);
+
+        Assert.True(constructor.IsAssembly);
+        Assert.Equal(
+            [
+                typeof(IPluginIngestion),
+                typeof(IFormIdTextIngestion),
+                typeof(IFormIdRecordStoreSessionOpener)
+            ],
+            constructor.GetParameters().Select(static parameter => parameter.ParameterType).ToArray());
     }
 
     /// <summary>

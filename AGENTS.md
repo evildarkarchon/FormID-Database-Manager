@@ -63,11 +63,17 @@ renaming Core members or changing project boundaries. In particular:
   `ProcessingRunOutcome`; `ProcessingRunPresentation` renders both, along with refusals, failures, and the starting
   and cancellation-requested facts, and `UnresolvableMasterException` is not caught in `UserWorkflow.cs`,
   `ProcessingRunControl.cs`, or `ViewModelProcessingRunControlSink.cs`.
-- `UserWorkflow.Create` is the only production composition. The Avalonia desktop shell supplies the
-  ViewModel, thread dispatcher, and file dialog adapter and constructs no Core collaborator. `UserWorkflow` exposes the
-  complete shell command set (including `SetAdvancedMode(bool)`) and `ReportUnexpectedError(Exception)`, keeping
-  `MessageList` and `MainWindowViewModel.AddMessage` `internal` (ADR-0014, ADR-0017). `UserWorkflow` owns the
-  `PluginListPresentationAdapter`'s lifetime and detaches it first on dispose.
+- `UserWorkflow.Create` is the only production composition. Production source scans pin `UserWorkflow.cs` as the sole
+  production caller constructing `FormIdTextIngestion`, `ProcessingRunExecutor`, and `PluginIngestion`; the test-only
+  parameterless constructors `ProcessingRunExecutor()` and `PluginIngestion()` are retired, with reflection pinning
+  `ProcessingRunExecutor` to its single `internal` three-dependency constructor (`IPluginIngestion`,
+  `IFormIdTextIngestion`, `IFormIdRecordStoreSessionOpener`) and `PluginIngestion` to its exact two `internal`
+  constructors (`(IGameLoadOrders)` and `(IGameLoadOrders, IPluginReader)`) (ADR-0001, ADR-0015, ADR-0017, #192). The
+  Avalonia desktop shell supplies the ViewModel, thread dispatcher, and file dialog adapter and constructs no Core
+  collaborator. `UserWorkflow` exposes the complete shell command set (including `SetAdvancedMode(bool)`) and
+  `ReportUnexpectedError(Exception)`, keeping `MessageList` and `MainWindowViewModel.AddMessage` `internal`
+  (ADR-0014, ADR-0017). `UserWorkflow` owns the `PluginListPresentationAdapter`'s lifetime and detaches it first on
+  dispose.
 - `GameContext` owns Game Context state, its transitions, and the Plugin List Source built from it. `UserWorkflow`
   constructs it and forwards Game Context intents to it. `GameContext.cs` contains no user-facing wording and names no
   ViewModel: it reports each state and typed notice to an `IGameContextSink`, which has a sink adapter that
