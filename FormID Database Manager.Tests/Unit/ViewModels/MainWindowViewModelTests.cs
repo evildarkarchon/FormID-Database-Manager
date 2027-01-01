@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Models;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
 using Mutagen.Bethesda;
@@ -378,11 +379,7 @@ public class MainWindowViewModelTests
     public void PluginFilter_UpdatesFilteredPlugins_WhenChanged()
     {
         // Arrange
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "Plugin1.esp" },
-            new PluginListItem { Name = "Plugin2.esp" },
-            new PluginListItem { Name = "TestMod.esp" });
+        ProjectPlugins(_viewModel, "Plugin1.esp", "Plugin2.esp", "TestMod.esp");
 
         // Act
         _viewModel.PluginFilter = "Plugin";
@@ -396,11 +393,7 @@ public class MainWindowViewModelTests
     public void ApplyFilter_FiltersCaseInsensitive()
     {
         // Arrange
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "PLUGIN.esp" },
-            new PluginListItem { Name = "plugin.esp" },
-            new PluginListItem { Name = "PlUgIn.esp" });
+        ProjectPlugins(_viewModel, "PLUGIN.esp", "plugin.esp", "PlUgIn.esp");
 
         // Act
         _viewModel.PluginFilter = "plugin";
@@ -413,10 +406,7 @@ public class MainWindowViewModelTests
     public void ApplyFilter_ShowsAllPlugins_WhenFilterIsEmpty()
     {
         // Arrange
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "Plugin1.esp" },
-            new PluginListItem { Name = "Plugin2.esp" });
+        ProjectPlugins(_viewModel, "Plugin1.esp", "Plugin2.esp");
         _viewModel.PluginFilter = "Test";
 
         // Act
@@ -430,10 +420,7 @@ public class MainWindowViewModelTests
     public void ApplyFilter_ShowsAllPlugins_WhenFilterIsWhitespace()
     {
         // Arrange
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "Plugin1.esp" },
-            new PluginListItem { Name = "Plugin2.esp" });
+        ProjectPlugins(_viewModel, "Plugin1.esp", "Plugin2.esp");
 
         // Act
         _viewModel.PluginFilter = "   ";
@@ -448,10 +435,13 @@ public class MainWindowViewModelTests
     [Fact]
     public void PluginFilter_HideShow_PreservesPluginListOrderInstancesAndProjectedSelection()
     {
-        var first = new PluginListItem { Name = "First.esp", IsSelected = true, MembershipVersion = 7 };
-        var second = new PluginListItem { Name = "Second.esp", MembershipVersion = 7 };
-        var third = new PluginListItem { Name = "Third.esp", IsSelected = true, MembershipVersion = 7 };
-        ProjectPlugins(_viewModel, first, second, third);
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 7,
+            pluginNames: ["First.esp", "Second.esp", "Third.esp"],
+            selectedPluginNames: ["First.esp", "Third.esp"]));
+        var first = _viewModel.Plugins[0];
+        var second = _viewModel.Plugins[1];
+        var third = _viewModel.Plugins[2];
 
         _viewModel.PluginFilter = "Second";
 
@@ -467,41 +457,197 @@ public class MainWindowViewModelTests
     }
 
     /// <summary>
-    ///     Verifies the projected membership version is the one each projection supplies, recorded independently of the
-    ///     projected items: an empty displayed list still has a version, and only "no list" is null.
+    ///     Verifies <see cref="MainWindowViewModel.ApplyPluginProjection" /> builds projected items with case-insensitive
+    ///     selection, records membership versions across non-empty and empty-to-empty transitions, and clears on null.
     /// </summary>
     [Fact]
-    public void ReplacePluginProjection_EachProjection_RecordsSuppliedMembershipVersion()
+    public void ApplyPluginProjection_MembershipTransitions_ProjectsItemsVersionsAndClearsOnNull()
     {
         Assert.Null(_viewModel.ProjectedMembershipVersion);
 
-        _viewModel.ReplacePluginProjection(3, [new PluginListItem { Name = "First.esp", MembershipVersion = 3 }]);
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 3,
+            pluginNames: ["First.esp", "Second.esp"],
+            selectedPluginNames: ["SECOND.ESP"]));
 
         Assert.Equal(3, _viewModel.ProjectedMembershipVersion);
+        Assert.Equal(2, _viewModel.Plugins.Count);
+        Assert.Equal("First.esp", _viewModel.Plugins[0].Name);
+        Assert.False(_viewModel.Plugins[0].IsSelected);
+        Assert.Equal(3, _viewModel.Plugins[0].MembershipVersion);
+        Assert.Equal("Second.esp", _viewModel.Plugins[1].Name);
+        Assert.True(_viewModel.Plugins[1].IsSelected);
+        Assert.Equal(3, _viewModel.Plugins[1].MembershipVersion);
+        Assert.Equal(_viewModel.Plugins, _viewModel.FilteredPlugins);
 
-        _viewModel.ReplacePluginProjection(4, []);
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 4, pluginNames: []));
 
         Assert.Equal(4, _viewModel.ProjectedMembershipVersion);
         Assert.Empty(_viewModel.Plugins);
+        Assert.Empty(_viewModel.FilteredPlugins);
 
-        _viewModel.ReplacePluginProjection(null, []);
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 5, pluginNames: []));
+
+        Assert.Equal(5, _viewModel.ProjectedMembershipVersion);
+        Assert.Empty(_viewModel.Plugins);
+        Assert.Empty(_viewModel.FilteredPlugins);
+
+        _viewModel.ApplyPluginProjection(null);
 
         Assert.Null(_viewModel.ProjectedMembershipVersion);
+        Assert.Empty(_viewModel.Plugins);
+        Assert.Empty(_viewModel.FilteredPlugins);
     }
 
     /// <summary>
-    ///     Verifies presentation consumers can observe the stable projection without mutating its membership.
+    ///     Verifies selection-only updates with matching membership version and ordered names mutate
+    ///     <see cref="PluginListItem.IsSelected" /> in place, preserving item instances and avoiding
+    ///     <see cref="MainWindowViewModel.FilteredPlugins" /> rebuilds.
     /// </summary>
     [Fact]
-    public void Plugins_PublicContract_ExposesReadOnlyProjection()
+    public void ApplyPluginProjection_SameVersionAndOrderedNames_UpdatesSelectionInPlaceWithoutRebuildingFilteredPlugins()
     {
-        var property = typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.Plugins));
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 7,
+            pluginNames: ["First.esp", "Second.esp"],
+            selectedPluginNames: ["First.esp"]));
+        var originalFirst = _viewModel.Plugins[0];
+        var originalSecond = _viewModel.Plugins[1];
+        _viewModel.PluginFilter = "Second";
+        Assert.Same(originalSecond, Assert.Single(_viewModel.FilteredPlugins));
 
-        Assert.NotNull(property);
-        Assert.Equal(typeof(ReadOnlyObservableCollection<PluginListItem>), property.PropertyType);
-        var collection = Assert.IsAssignableFrom<ICollection<PluginListItem>>(_viewModel.Plugins);
-        Assert.True(collection.IsReadOnly);
-        Assert.Throws<NotSupportedException>(() => collection.Add(new PluginListItem { Name = "Injected.esp" }));
+        var filteredCollectionChangedCount = 0;
+        ((INotifyCollectionChanged)_viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+            filteredCollectionChangedCount++;
+
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 7,
+            pluginNames: ["First.esp", "Second.esp"],
+            selectedPluginNames: ["second.ESP"]));
+
+        Assert.Equal(0, filteredCollectionChangedCount);
+        Assert.Same(originalFirst, _viewModel.Plugins[0]);
+        Assert.Same(originalSecond, _viewModel.Plugins[1]);
+        Assert.False(originalFirst.IsSelected);
+        Assert.True(originalSecond.IsSelected);
+        Assert.Same(originalSecond, Assert.Single(_viewModel.FilteredPlugins));
+    }
+
+    /// <summary>
+    ///     Verifies a newer membership version or changed ordered Plugin names rebuild projected items and reapply
+    ///     the active filter.
+    /// </summary>
+    [Fact]
+    public void ApplyPluginProjection_DifferentVersionOrOrderedNames_ReplacesItemsAndReappliesFilter()
+    {
+        _viewModel.PluginFilter = "Second";
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 7,
+            pluginNames: ["First.esp", "Second.esp"],
+            selectedPluginNames: ["First.esp"]));
+        var v7First = _viewModel.Plugins[0];
+        var v7Second = _viewModel.Plugins[1];
+        Assert.Same(v7Second, Assert.Single(_viewModel.FilteredPlugins));
+
+        // Same names, newer membership version must rebuild items so MembershipVersion updates.
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 8,
+            pluginNames: ["First.esp", "Second.esp"],
+            selectedPluginNames: ["Second.esp"]));
+
+        Assert.Equal(8, _viewModel.ProjectedMembershipVersion);
+        Assert.NotSame(v7First, _viewModel.Plugins[0]);
+        Assert.NotSame(v7Second, _viewModel.Plugins[1]);
+        Assert.All(_viewModel.Plugins, item => Assert.Equal(8, item.MembershipVersion));
+        var v8Second = Assert.Single(_viewModel.FilteredPlugins);
+        Assert.Same(_viewModel.Plugins[1], v8Second);
+        Assert.True(v8Second.IsSelected);
+
+        // Same version, different order or casing must also rebuild items.
+        _viewModel.PluginFilter = string.Empty;
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 8,
+            pluginNames: ["Second.esp", "first.esp"],
+            selectedPluginNames: ["First.esp"]));
+
+        Assert.NotSame(v8Second, _viewModel.Plugins[0]);
+        Assert.Equal(["Second.esp", "first.esp"], _viewModel.FilteredPlugins.Select(static p => p.Name));
+        Assert.False(_viewModel.FilteredPlugins[0].IsSelected);
+        Assert.True(_viewModel.FilteredPlugins[1].IsSelected);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="MainWindowViewModel.ApplyPluginProjection" /> posts off-thread calls through the owning
+    ///     dispatcher and applies both membership updates and null clears only when drained.
+    /// </summary>
+    [Fact]
+    public void ApplyPluginProjection_OffDispatcher_PostsAndAppliesSnapshotOnDrain()
+    {
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 1, pluginNames: ["Old.esp"]));
+        Assert.Equal(0, dispatcher.PostCount);
+
+        dispatcher.HasAccess = false;
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 2,
+            pluginNames: ["New.esp"],
+            selectedPluginNames: ["New.esp"]));
+
+        Assert.Equal(1, dispatcher.PostCount);
+        Assert.Equal(1, viewModel.ProjectedMembershipVersion);
+        Assert.Equal("Old.esp", Assert.Single(viewModel.Plugins).Name);
+        Assert.Equal("Old.esp", Assert.Single(viewModel.FilteredPlugins).Name);
+
+        dispatcher.DrainPostedActions(hasAccessDuringDrain: true);
+
+        Assert.Equal(2, viewModel.ProjectedMembershipVersion);
+        var projected = Assert.Single(viewModel.Plugins);
+        Assert.Equal("New.esp", projected.Name);
+        Assert.True(projected.IsSelected);
+        Assert.Equal(2, projected.MembershipVersion);
+        Assert.Same(projected, Assert.Single(viewModel.FilteredPlugins));
+
+        viewModel.ApplyPluginProjection(null);
+
+        Assert.Equal(2, dispatcher.PostCount);
+        Assert.Equal(2, viewModel.ProjectedMembershipVersion);
+        Assert.Single(viewModel.Plugins);
+
+        dispatcher.DrainPostedActions(hasAccessDuringDrain: true);
+
+        Assert.Null(viewModel.ProjectedMembershipVersion);
+        Assert.Empty(viewModel.Plugins);
+        Assert.Empty(viewModel.FilteredPlugins);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="MainWindowViewModel.FilteredPlugins" /> is the stable public read-only Plugin
+    ///     collection, while <see cref="MainWindowViewModel.Plugins" /> is an internal plain read-only list wrapper
+    ///     that rejects consumer mutation without carrying unused observable collection notifications (ADR-0017).
+    /// </summary>
+    [Fact]
+    public void FilteredPlugins_PublicContract_ExposesReadOnlyProjectionAndKeepsPluginsInternalReadOnly()
+    {
+        var filteredProperty = typeof(MainWindowViewModel)
+            .GetProperty(nameof(MainWindowViewModel.FilteredPlugins), BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(filteredProperty);
+        Assert.Equal(typeof(ReadOnlyObservableCollection<PluginListItem>), filteredProperty.PropertyType);
+        Assert.Null(filteredProperty.SetMethod);
+        var filteredCollection = Assert.IsAssignableFrom<ICollection<PluginListItem>>(_viewModel.FilteredPlugins);
+        Assert.True(filteredCollection.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => filteredCollection.Add(new PluginListItem { Name = "Injected.esp" }));
+
+        var originalPlugins = _viewModel.Plugins;
+        Assert.Null(typeof(MainWindowViewModel)
+            .GetProperty(nameof(MainWindowViewModel.Plugins), BindingFlags.Instance | BindingFlags.Public));
+        Assert.False(_viewModel.Plugins is INotifyCollectionChanged);
+        var internalCollection = Assert.IsAssignableFrom<ICollection<PluginListItem>>(_viewModel.Plugins);
+        Assert.True(internalCollection.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => internalCollection.Add(new PluginListItem { Name = "Injected.esp" }));
+
+        ProjectPlugins(_viewModel, "First.esp");
+        Assert.Same(originalPlugins, _viewModel.Plugins);
     }
 
     #endregion
@@ -1312,10 +1458,7 @@ public class MainWindowViewModelTests
     {
         // Arrange
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        ProjectPlugins(
-            viewModel,
-            new PluginListItem { Name = "Plugin1.esp" },
-            new PluginListItem { Name = "TestMod.esp" });
+        ProjectPlugins(viewModel, "Plugin1.esp", "TestMod.esp");
 
         // Act
         viewModel.PluginFilter = "Plugin";
@@ -1334,10 +1477,7 @@ public class MainWindowViewModelTests
         // Arrange
         var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var viewModel = new MainWindowViewModel(dispatcher);
-        ProjectPlugins(
-            viewModel,
-            new PluginListItem { Name = "Plugin1.esp" },
-            new PluginListItem { Name = "TestMod.esp" });
+        ProjectPlugins(viewModel, "Plugin1.esp", "TestMod.esp");
         dispatcher.HasAccess = false;
 
         // Act
@@ -1361,9 +1501,12 @@ public class MainWindowViewModelTests
     {
         // Arrange
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        var selectedPlugin = new PluginListItem { Name = "SelectedPlugin.esp", IsSelected = true };
-        var otherPlugin = new PluginListItem { Name = "OtherPlugin.esp" };
-        ProjectPlugins(viewModel, selectedPlugin, otherPlugin);
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 1,
+            pluginNames: ["SelectedPlugin.esp", "OtherPlugin.esp"],
+            selectedPluginNames: ["SelectedPlugin.esp"]));
+        var selectedPlugin = viewModel.Plugins[0];
+        var otherPlugin = viewModel.Plugins[1];
 
         // Act
         viewModel.PluginFilter = "Other";
@@ -1381,24 +1524,105 @@ public class MainWindowViewModelTests
         Assert.True(visiblePlugin.IsSelected);
     }
 
-    #endregion
-
-    #region Filter Suspension Tests
-
     /// <summary>
-    ///     Verifies an adapter-owned membership replacement reapplies the active presentation filter atomically.
+    ///     Verifies a re-entrant <see cref="MainWindowViewModel.PluginFilter" /> mutation raised during
+    ///     <see cref="MainWindowViewModel.FilteredPlugins" /> reconciliation is not dropped and settles on the latest
+    ///     filter text.
     /// </summary>
     [Fact]
-    public void ReplacePluginProjection_ActiveFilter_AppliesFilteredMembership()
+    public void PluginFilter_ReentrantChangeDuringFilteredPluginsNotification_SettlesOnLatestFilter()
+    {
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 1,
+            pluginNames: ["Alpha.esp", "Beta.esp", "Gamma.esp"]));
+        var reentered = false;
+        ((INotifyCollectionChanged)_viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+        {
+            if (!reentered)
+            {
+                reentered = true;
+                _viewModel.PluginFilter = "Gamma";
+            }
+        };
+
+        _viewModel.PluginFilter = "Alpha";
+
+        Assert.True(reentered);
+        Assert.Equal("Gamma", _viewModel.PluginFilter);
+        Assert.Equal(["Gamma.esp"], _viewModel.FilteredPlugins.Select(static p => p.Name));
+    }
+
+    /// <summary>
+    ///     Verifies a re-entrant <see cref="MainWindowViewModel.ApplyPluginProjection" /> invoked while reconciling
+    ///     <see cref="MainWindowViewModel.FilteredPlugins" /> settles on the newer projection rather than leaving stale
+    ///     filtered items visible.
+    /// </summary>
+    [Fact]
+    public void ApplyPluginProjection_ReentrantProjectionDuringFilteredPluginsNotification_SettlesOnLatestProjection()
+    {
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 1,
+            pluginNames: ["OldA.esp", "OldB.esp"]));
+        var reentered = false;
+        ((INotifyCollectionChanged)_viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+        {
+            if (!reentered)
+            {
+                reentered = true;
+                _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+                    membershipVersion: 3,
+                    pluginNames: ["Final.esp"]));
+            }
+        };
+
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 2,
+            pluginNames: ["Middle.esp"]));
+
+        Assert.True(reentered);
+        Assert.Equal(3, _viewModel.ProjectedMembershipVersion);
+        Assert.Equal(["Final.esp"], _viewModel.Plugins.Select(static p => p.Name));
+        Assert.Equal(["Final.esp"], _viewModel.FilteredPlugins.Select(static p => p.Name));
+    }
+
+    /// <summary>
+    ///     Verifies a throwing <see cref="MainWindowViewModel.FilteredPlugins" /> observer does not wedge subsequent
+    ///     filter reconciliation.
+    /// </summary>
+    [Fact]
+    public void PluginFilter_ExceptionInCollectionChangedHandler_AllowsSubsequentFilterUpdates()
+    {
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            membershipVersion: 1,
+            pluginNames: ["Alpha.esp", "Beta.esp"]));
+        var shouldThrow = true;
+        ((INotifyCollectionChanged)_viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+        {
+            if (shouldThrow)
+            {
+                shouldThrow = false;
+                throw new InvalidOperationException("Simulated observer failure.");
+            }
+        };
+
+        Assert.Throws<InvalidOperationException>(() => _viewModel.PluginFilter = "Alpha");
+
+        _viewModel.PluginFilter = "Beta";
+
+        Assert.Equal(["Beta.esp"], _viewModel.FilteredPlugins.Select(static p => p.Name));
+    }
+
+    /// <summary>
+    ///     Verifies projecting a new Confirmed Plugin List reapplies the active presentation filter.
+    /// </summary>
+    [Fact]
+    public void ApplyPluginProjection_ActiveFilter_AppliesFilteredMembership()
     {
         // Arrange
         _viewModel.PluginFilter = "Test";
 
         // Act
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "TestPlugin.esp" },
-            new PluginListItem { Name = "OtherPlugin.esp" });
+        ProjectPlugins(_viewModel, "TestPlugin.esp", "OtherPlugin.esp");
 
         // Assert - Filter "Test" should be applied
         Assert.Single(_viewModel.FilteredPlugins);
@@ -1439,7 +1663,7 @@ public class MainWindowViewModelTests
         ProjectPlugins(
             _viewModel,
             Enumerable.Range(0, 1000)
-                .Select(i => new PluginListItem { Name = $"Plugin{i}.esp" })
+                .Select(i => $"Plugin{i}.esp")
                 .ToArray());
 
         // Act
@@ -1520,11 +1744,7 @@ public class MainWindowViewModelTests
     public void Filter_HandlesSpecialCharacters()
     {
         // Arrange
-        ProjectPlugins(
-            _viewModel,
-            new PluginListItem { Name = "Plugin[Special].esp" },
-            new PluginListItem { Name = "Plugin(Test).esp" },
-            new PluginListItem { Name = "Plugin.Test.esp" });
+        ProjectPlugins(_viewModel, "Plugin[Special].esp", "Plugin(Test).esp", "Plugin.Test.esp");
 
         // Act
         _viewModel.PluginFilter = "[Special]";
@@ -1553,17 +1773,13 @@ public class MainWindowViewModelTests
     #endregion
 
     /// <summary>
-    ///     Publishes one ordered membership through the adapter-owned ViewModel projection seam.
+    ///     Publishes one ordered membership through the ViewModel's Confirmed Plugin List projection seam.
     /// </summary>
-    /// <remarks>
-    ///     The callers test filtering and item identity, not the projected membership version, so every projection
-    ///     records the default item version.
-    /// </remarks>
     private static void ProjectPlugins(
         MainWindowViewModel viewModel,
-        params PluginListItem[] projectedItems)
+        params string[] pluginNames)
     {
-        viewModel.ReplacePluginProjection(0, projectedItems);
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(pluginNames));
     }
 
     /// <summary>

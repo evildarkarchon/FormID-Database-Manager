@@ -3,6 +3,7 @@
 using System.ComponentModel;
 using FormID_Database_Manager.Models;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
 using Xunit;
@@ -51,17 +52,9 @@ public class DataBindingTests
     public void FilteredPlugins_UpdatesWithSearchFilter()
     {
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        // This test checks filtering, not the projected membership version, so it records the default item version.
-        const long membershipVersion = 0;
 
-        viewModel.ReplacePluginProjection(
-            membershipVersion,
-        [
-            new PluginListItem { Name = "Skyrim.esm" },
-            new PluginListItem { Name = "Update.esm" },
-            new PluginListItem { Name = "Dawnguard.esm" },
-            new PluginListItem { Name = "TestMod.esp" }
-        ]);
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "TestMod.esp"]));
 
         viewModel.PluginFilter = "esm";
 

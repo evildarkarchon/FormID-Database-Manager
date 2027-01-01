@@ -69,3 +69,25 @@ hierarchy of coherent state variants carrying two explicit numeric revisions.**
 > - **Drop-on-hide selection.** Turning Advanced Mode off drops any selected Base Game Plugins while preserving
 >   non-base Plugin selections in discovery order and casing, keeping `ConfirmedPluginList.SelectedPluginNames` the
 >   single truth for selection with no hidden selection state.
+
+> *Note (2026-12-31):* `PluginListPresentationAdapter` aligns with the inline-UI plus coalesced-off-thread dispatch
+> discipline used by Workflow Activity projections and delegates Confirmed Plugin List item lifecycle to
+> `MainWindowViewModel.ApplyPluginProjection(ConfirmedPluginList?)` (#179, #180):
+>
+> - **Inline on the UI thread.** On construction and on every `PluginList.Changed` signal, the adapter checks
+>   `IThreadDispatcher.CheckAccess()` and projects inline when already on the UI thread (zero `Post` calls). Under
+>   Avalonia, unconditionally posting from the UI thread deferred projection to the next dispatcher turn, causing
+>   `MainWindow.PluginCheckBox_Click`'s snap-back guard to observe stale `PluginListItem.IsSelected` and double-flip
+>   valid checkbox clicks; inline projection makes UI-thread selection, Advanced Mode, bulk-selection, and invalidation
+>   updates visible before the command unwinds while preserving stale-`MembershipVersion` snap-back.
+> - **Coalesced off-thread drains.** Off-thread discovery bursts coalesce to at most one scheduled
+>   `IThreadDispatcher.Post(...)` drain (`_drainScheduled`, cleared under the adapter gate before reading `Current` so
+>   racing background updates cannot be lost, and cleared before rethrowing if `Post` fails so subsequent signals can
+>   retry).
+> - **Lock-free iterative re-entrant draining.** UI-thread projection runs inside an iterative drain loop guarded by an
+>   active-projection flag (reset in `finally`) and releases the adapter gate before invoking
+>   `MainWindowViewModel.ApplyPluginProjection(...)` or projecting scan Workflow Activity and Message List entries.
+>   Re-entrant UI-thread `Changed` notifications return to the active loop instead of recursing under a re-entrant lock
+>   and regressing presented revisions, disposal is re-checked between membership and activity projection so
+>   mid-projection `Dispose()` halts activity and Message List writes immediately, and presented state and activity
+>   revisions commit only after both succeed.

@@ -1,4 +1,3 @@
-using FormID_Database_Manager.Models;
 using FormID_Database_Manager.ViewModels;
 
 namespace FormID_Database_Manager.Services;
@@ -9,10 +8,13 @@ namespace FormID_Database_Manager.Services;
 internal sealed class PluginListPresentationAdapter : IDisposable
 {
     private readonly IThreadDispatcher _dispatcher;
-    private readonly object _gate = new();
+    private readonly Action _drainAction;
+    private readonly Lock _gate = new();
     private readonly PluginList _pluginList;
     private readonly MainWindowViewModel _viewModel;
     private bool _disposed;
+    private bool _drainScheduled;
+    private bool _isProjecting;
     private long _lastPresentedActivityRevision = -1;
     private long _lastPresentedStateRevision = -1;
 
@@ -31,9 +33,19 @@ internal sealed class PluginListPresentationAdapter : IDisposable
         _pluginList = pluginList ?? throw new ArgumentNullException(nameof(pluginList));
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _drainAction = DrainPostedProjection;
 
         _pluginList.Changed += OnPluginListChanged;
-        QueueProjection();
+        try
+        {
+            ScheduleOrProject();
+        }
+        catch
+        {
+            // Detach and retire if initial projection or scheduling fails so a failed construction leaks no listener.
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -55,130 +67,144 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
     private void OnPluginListChanged(object? sender, EventArgs eventArgs)
     {
-        QueueProjection();
+        ScheduleOrProject();
     }
 
     /// <summary>
-    ///     Posts an invalidation callback unless disposal has already detached this presentation lifetime.
+    ///     Projects immediately on the UI thread or coalesces off-thread signals into one posted UI drain.
     /// </summary>
-    private void QueueProjection()
+    private void ScheduleOrProject()
     {
-        lock (_gate)
+        if (_dispatcher.CheckAccess())
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            // Changed is only invalidation: defer reading Current until dispatcher work actually executes.
-            _dispatcher.Post(ProjectCurrent);
-        }
-    }
-
-    /// <summary>
-    ///     Reads and applies the latest unpublished state revision while executing on the UI dispatcher.
-    /// </summary>
-    private void ProjectCurrent()
-    {
-        lock (_gate)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            var state = _pluginList.Current;
-            if (state.StateRevision <= _lastPresentedStateRevision)
-            {
-                return;
-            }
-
-            var hasNewActivity = state.ActivityRevision > _lastPresentedActivityRevision;
-            // Membership must be visible before its activity, and revisions commit only after every projection succeeds.
-            ProjectPlugins(state.Confirmed);
-            if (hasNewActivity)
-            {
-                ProjectActivity(state);
-            }
-
-            _lastPresentedStateRevision = state.StateRevision;
-            if (hasNewActivity)
-            {
-                _lastPresentedActivityRevision = state.ActivityRevision;
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Replaces changed membership projections and updates selection in place for selection-only revisions.
-    /// </summary>
-    /// <param name="confirmed">The optional confirmed membership to project.</param>
-    private void ProjectPlugins(ConfirmedPluginList? confirmed)
-    {
-        if (confirmed is null)
-        {
-            _viewModel.ReplacePluginProjection(null, []);
+            DrainOnUiThread(clearDrainScheduled: false);
             return;
         }
 
-        var selectedNames = new HashSet<string>(confirmed.SelectedPluginNames, StringComparer.OrdinalIgnoreCase);
-        if (ProjectionMatches(confirmed))
+        lock (_gate)
         {
-            foreach (var projected in _viewModel.Plugins)
+            if (_disposed || _drainScheduled)
             {
-                projected.IsSelected = selectedNames.Contains(projected.Name);
+                return;
             }
 
-            return;
+            _drainScheduled = true;
         }
 
-        var projectedItems = new List<PluginListItem>(confirmed.Entries.Length);
-        foreach (var entry in confirmed.Entries)
+        try
         {
-            projectedItems.Add(new PluginListItem
-            {
-                Name = entry.Name,
-                IsSelected = selectedNames.Contains(entry.Name),
-                MembershipVersion = confirmed.MembershipVersion
-            });
+            // Coalesce off-thread bursts into one posted UI drain; Changed is signal-only so the drain reads
+            // PluginList.Current when it runs on the UI thread.
+            _dispatcher.Post(_drainAction);
         }
+        catch
+        {
+            // Clear the scheduled-drain flag if Post fails so subsequent off-thread signals can retry; at worst an
+            // already-queued drain runs as a harmless no-op because state revisions are monotonic.
+            lock (_gate)
+            {
+                _drainScheduled = false;
+            }
 
-        _viewModel.ReplacePluginProjection(confirmed.MembershipVersion, projectedItems);
+            throw;
+        }
+    }
+
+    private void DrainPostedProjection()
+    {
+        DrainOnUiThread(clearDrainScheduled: true);
     }
 
     /// <summary>
-    ///     Tests whether the current projection represents the same ordered membership and version.
+    ///     Iteratively drains unpublished state revisions on the UI thread without holding <see cref="_gate" /> across
+    ///     ViewModel writes.
     /// </summary>
-    /// <param name="confirmed">The confirmed membership being projected.</param>
-    /// <returns>
-    ///     <see langword="true" /> when the ViewModel's recorded projected membership version is
-    ///     <paramref name="confirmed" />'s and its items match that membership in order, so only projected selection can
-    ///     differ.
-    /// </returns>
-    /// <remarks>
-    ///     The recorded version is compared first because the items alone cannot identify an empty membership: with zero
-    ///     items the per-item check never runs, and an empty-to-empty refresh would otherwise leave the recorded version
-    ///     stale.
-    /// </remarks>
-    private bool ProjectionMatches(ConfirmedPluginList confirmed)
+    /// <param name="clearDrainScheduled">
+    ///     <see langword="true" /> when invoked from a posted off-thread drain callback so a concurrent off-thread
+    ///     update can schedule a follow-up drain; <see langword="false" /> for inline UI-thread calls.
+    /// </param>
+    private void DrainOnUiThread(bool clearDrainScheduled)
     {
-        if (_viewModel.ProjectedMembershipVersion != confirmed.MembershipVersion ||
-            _viewModel.Plugins.Count != confirmed.Entries.Length)
+        lock (_gate)
         {
-            return false;
+            if (clearDrainScheduled)
+            {
+                // Clear before reading PluginList.Current so an off-thread Changed racing drain exit schedules a
+                // fresh drain instead of being lost.
+                _drainScheduled = false;
+            }
+
+            // Re-entrant UI-thread Changed notifications (or a posted drain landing during an inline drain) return
+            // immediately and are picked up by the active outer loop after the current snapshot finishes.
+            if (_disposed || _isProjecting)
+            {
+                return;
+            }
+
+            _isProjecting = true;
         }
 
-        for (var index = 0; index < confirmed.Entries.Length; index++)
+        try
         {
-            var projected = _viewModel.Plugins[index];
-            if (projected.MembershipVersion != confirmed.MembershipVersion ||
-                !string.Equals(projected.Name, confirmed.Entries[index].Name, StringComparison.Ordinal))
+            while (true)
             {
-                return false;
+                PluginListState state;
+                bool hasNewActivity;
+                lock (_gate)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    state = _pluginList.Current;
+                    if (state.StateRevision <= _lastPresentedStateRevision)
+                    {
+                        return;
+                    }
+
+                    hasNewActivity = state.ActivityRevision > _lastPresentedActivityRevision;
+                }
+
+                // Release _gate before mutating the ViewModel so notifications cannot recurse under a re-entrant lock,
+                // interleave membership/activity from different revisions, or regress presented revisions on unwind.
+                _viewModel.ApplyPluginProjection(state.Confirmed);
+                if (hasNewActivity)
+                {
+                    // Re-check disposal under _gate before writing scan Workflow Activity or Message Lists so a
+                    // Dispose() triggered during membership projection halts presentation immediately.
+                    if (IsDisposed())
+                    {
+                        return;
+                    }
+
+                    ProjectActivity(state);
+                }
+
+                lock (_gate)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    // Commit presented revisions only after both membership and activity projection succeed.
+                    _lastPresentedStateRevision = state.StateRevision;
+                    if (hasNewActivity)
+                    {
+                        _lastPresentedActivityRevision = state.ActivityRevision;
+                    }
+                }
             }
         }
-
-        return true;
+        finally
+        {
+            // Always clear the active-projection flag so a throwing ViewModel listener never wedges future drains.
+            lock (_gate)
+            {
+                _isProjecting = false;
+            }
+        }
     }
 
     /// <summary>
@@ -218,6 +244,11 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
             case PluginListReadyState ready:
                 ClearScanningState();
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 var pluginLabel = ready.Confirmed.AdvancedMode == AdvancedMode.On
                     ? "plugins"
                     : "non-base game plugins";
@@ -228,10 +259,20 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
             case PluginListFailedState failed:
                 ClearScanningState();
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 var message = string.IsNullOrWhiteSpace(failed.ErrorMessage)
                     ? "Unknown error"
                     : failed.ErrorMessage;
                 _viewModel.AddMessage(MessageList.Error, $"Failed to load plugins: {message}");
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 _viewModel.AddMessage(MessageList.Error, "Ensure you selected the correct game Data directory");
                 return;
 
@@ -240,6 +281,14 @@ internal sealed class PluginListPresentationAdapter : IDisposable
                     nameof(state),
                     state,
                     "Unsupported Plugin List presentation state.");
+        }
+    }
+
+    private bool IsDisposed()
+    {
+        lock (_gate)
+        {
+            return _disposed;
         }
     }
 

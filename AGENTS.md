@@ -70,8 +70,9 @@ renaming Core members or changing project boundaries. In particular:
   `UserWorkflow` composes (ADR-0013, ADR-0014).
 - `ProcessingRunControl` is the single owner of whether a Processing Run is active (ADR-0012). `UserWorkflow` constructs
   it, and it owns the executor. It reads no Game Context, Plugin List, or ViewModel.
-- Projected `MainWindowViewModel` state, `Plugins`, `PluginListItem` (`Name`/`IsSelected`), and Message Lists are
-  read-only to consumers (ADR-0014, ADR-0017).
+- Projected `MainWindowViewModel` state, `FilteredPlugins`, `PluginListItem` (`Name`/`IsSelected`), and Message Lists
+  are read-only to consumers; `MainWindowViewModel.Plugins` is `internal IReadOnlyList<PluginListItem>` so
+  `FilteredPlugins` is the sole public read-only Plugin collection on Core's shell seam (ADR-0014, ADR-0017).
 
 ## Engineering conventions
 
