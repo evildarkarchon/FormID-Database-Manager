@@ -70,12 +70,13 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_InitialDiscovery_PublishesImmutableConfirmedPluginListInPluginListOrder()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders(
+        var gameDirectory = CreateGameDirectory();
+        var dataDirectory = Path.Combine(gameDirectory, "Data");
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed(
             "skyrim.ESM",
             "UserA.esp",
             "usera.ESP",
-            "UserB.esp");
-        using var sut = new PluginList(discovery);
+            "UserB.esp"));
         var changedCount = 0;
         EventArgs? lastEventArgs = null;
         var publishedStates = new List<PluginListState>();
@@ -92,14 +93,14 @@ public sealed class PluginListTests
         Assert.IsType<PluginListNoSourceState>(sut.Current);
 
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
             TestContext.Current.CancellationToken);
 
         var current = sut.Current;
         var confirmed = Assert.IsType<ConfirmedPluginList>(current.Confirmed);
         Assert.Equal(1, confirmed.MembershipVersion);
         Assert.Equal(GameRelease.SkyrimSE, confirmed.Source.GameRelease);
-        Assert.Equal(discovery.DataDirectory, confirmed.Source.DataDirectory, ignoreCase: OperatingSystem.IsWindows());
+        Assert.Equal(dataDirectory, confirmed.Source.DataDirectory, ignoreCase: OperatingSystem.IsWindows());
         Assert.Equal(AdvancedMode.Off, confirmed.AdvancedMode);
         Assert.Equal(["UserA.esp", "UserB.esp"], confirmed.Entries.Select(entry => entry.Name).ToArray());
         Assert.Empty(confirmed.SelectedPluginNames);
@@ -120,9 +121,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_EqualProgressOccurrences_AdvanceStateAndActivityRevisions()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
 
         Assert.Equal(0, sut.Current.StateRevision);
         Assert.Equal(0, sut.Current.ActivityRevision);
@@ -165,12 +165,11 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_Source_DelegatesCanonicalFactsAndLinkedCancellationToGameLoadOrders()
     {
-        var gameLoadOrders = new ControlledPluginListGameLoadOrders();
-        var operation = gameLoadOrders.Enqueue();
+        var operation = ScriptedDiscovery.Held();
         var gameDirectory = CreateGameDirectory();
         using var callerCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken);
-        using var sut = new PluginList(gameLoadOrders);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
 
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
@@ -178,7 +177,7 @@ public sealed class PluginListTests
 
         Assert.Equal(GameRelease.SkyrimSE, operation.GameRelease);
         Assert.Equal(
-            System.IO.Path.Combine(gameDirectory, "Data"),
+            Path.Combine(gameDirectory, "Data"),
             operation.CanonicalDataDirectory,
             ignoreCase: OperatingSystem.IsWindows());
         Assert.NotNull(operation.Progress);
@@ -188,19 +187,17 @@ public sealed class PluginListTests
         callerCancellation.Cancel();
 
         Assert.True(operation.CancellationToken.IsCancellationRequested);
-        operation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh);
     }
 
     [Fact]
     public async Task RefreshAsync_AdvancedMode_IncludesBasePlugins()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("skyrim.ESM", "UPDATE.ESM", "User.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("skyrim.ESM", "UPDATE.ESM", "User.esp"));
         sut.SetAdvancedMode(AdvancedMode.On);
 
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
@@ -234,15 +231,14 @@ public sealed class PluginListTests
         string secondBasePlugin,
         string thirdBasePlugin)
     {
-        var discovery = new DeterministicPluginListGameLoadOrders(
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed(
             firstBasePlugin,
             "User.esp",
             secondBasePlugin,
-            thirdBasePlugin);
-        using var sut = new PluginList(discovery);
+            thirdBasePlugin));
 
         await sut.RefreshAsync(
-            PluginListSource.Create(gameRelease, discovery.GameDirectory),
+            PluginListSource.Create(gameRelease, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
@@ -255,10 +251,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task Apply_CurrentIndividualIntent_PublishesCaseInsensitiveSelectionInPluginListOrder()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("First.esp", "Second.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var beforeSelection = sut.Current;
         var changedCount = 0;
@@ -287,10 +282,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task Apply_CurrentWholeListIntent_SelectsCompleteConfirmedMembershipInOrder()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("First.esp", "Second.esp", "Third.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp", "Third.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
 
@@ -307,10 +301,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task Apply_WholeListDeselection_ClearsPartialSelection()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("First.esp", "Second.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
         sut.Apply(new PluginSelectionByNameIntent(membershipVersion, "First.esp", true));
@@ -330,10 +323,9 @@ public sealed class PluginListTests
     [InlineData(true)]
     public async Task Apply_WholeListIntent_EmptyMembershipDoesNotPublishRedundantState(bool isSelected)
     {
-        var discovery = new DeterministicPluginListGameLoadOrders();
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed());
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var unchanged = sut.Current;
         var changedCount = 0;
@@ -351,37 +343,24 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_SameSource_ReconcilesSelectionWithNewMembershipOrderAndCasing()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var refreshed = discovery.Enqueue();
-        var reappeared = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var gameDirectory = CreateGameDirectory();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("StayA.esp", "Removed.esp", "StayB.esp"),
+            ScriptedDiscovery.Completes("stayb.ESP", "New.esp", "staya.ESP"),
+            ScriptedDiscovery.Completes("Removed.esp", "STAYA.esp", "STAYB.esp")));
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("StayA.esp", "Removed.esp", "StayB.esp");
-        await initialRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         sut.Apply(new PluginSelectionForAllIntent(sut.Current.Confirmed!.MembershipVersion, true));
         var initialSnapshot = sut.Current.Confirmed;
 
-        var sameSourceRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        refreshed.Complete("stayb.ESP", "New.esp", "staya.ESP");
-        await sameSourceRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.Equal(["stayb.ESP", "staya.ESP"], sut.Current.Confirmed!.SelectedPluginNames);
         Assert.Equal(
             ["StayA.esp", "Removed.esp", "StayB.esp"],
             initialSnapshot.SelectedPluginNames);
 
-        var reappearanceRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        reappeared.Complete("Removed.esp", "STAYA.esp", "STAYB.esp");
-        await reappearanceRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.Equal(["STAYA.esp", "STAYB.esp"], sut.Current.Confirmed!.SelectedPluginNames);
     }
@@ -392,15 +371,11 @@ public sealed class PluginListTests
     [Fact]
     public async Task Apply_RejectedAndAlreadySatisfiedIntent_DoesNotPublishRedundantState()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("First.esp", "Second.esp");
-        using var sut = new PluginList(discovery);
-        await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp"));
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var staleMembershipVersion = sut.Current.Confirmed!.MembershipVersion;
-        await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var unchanged = sut.Current;
         var membershipVersion = unchanged.Confirmed!.MembershipVersion;
         var changedCount = 0;
@@ -429,10 +404,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task Apply_LaterSelectionMutation_DoesNotChangeCapturedSnapshot()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("First.esp", "Second.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var membershipVersion = sut.Current.Confirmed!.MembershipVersion;
         sut.Apply(new PluginSelectionForAllIntent(membershipVersion, true));
@@ -450,20 +424,14 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_SelectionAppliedDuringSameSourceRefresh_ParticipatesInCommit()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var refreshed = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var gameDirectory = CreateGameDirectory();
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("First.esp", "Second.esp");
-        await initialRefresh;
+        var refreshed = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("First.esp", "Second.esp"),
+            refreshed));
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
-        var sameSourceRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
+        var sameSourceRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var beforeSelection = Assert.IsType<PluginListRefreshingState>(sut.Current);
         sut.Apply(
             new PluginSelectionByNameIntent(
@@ -488,20 +456,18 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_ExpectedDiscoveryFailure_PublishesUiNeutralFailureWithoutConfirmedList()
     {
-        var failure = PluginListGameLoadOrdersStub.LocalAccessFailure("The local Plugin List could not be read.");
-        var discovery = new FixedPluginListGameLoadOrders(failure);
-        using var sut = new PluginList(discovery);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Fails("The local Plugin List could not be read.")));
         var publishedStates = new List<PluginListState>();
         sut.Changed += (_, _) => publishedStates.Add(sut.Current);
 
-        await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.Null(sut.Current.Confirmed);
         var failed = Assert.IsType<PluginListFailedState>(sut.Current);
         Assert.Equal("The local Plugin List could not be read.", failed.ErrorMessage);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory), failed.Source);
+        Assert.Equal(source, failed.Source);
         Assert.Collection(
             publishedStates,
             state =>
@@ -521,57 +487,45 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_DifferentSource_SynchronouslyInvalidatesConfirmedPluginList()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var replacement = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var firstDirectory = CreateGameDirectory();
-        var secondDirectory = CreateGameDirectory();
+        var replacement = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Initial.esp"),
+            replacement));
+        var firstSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        var secondSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, firstDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("Initial.esp");
-        await initialRefresh;
+        await sut.RefreshAsync(firstSource, TestContext.Current.CancellationToken);
         Assert.NotNull(sut.Current.Confirmed);
 
-        var replacementRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, secondDirectory),
-            TestContext.Current.CancellationToken);
+        var replacementRefresh = sut.RefreshAsync(secondSource, TestContext.Current.CancellationToken);
 
         Assert.False(replacementRefresh.IsCompleted);
         Assert.Null(sut.Current.Confirmed);
         var refreshing = Assert.IsType<PluginListRefreshingState>(sut.Current);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, secondDirectory), refreshing.Source);
+        Assert.Equal(secondSource, refreshing.Source);
 
         replacement.Fail("The replacement source could not be read.");
         await replacementRefresh;
 
         Assert.Null(sut.Current.Confirmed);
         var failed = Assert.IsType<PluginListFailedState>(sut.Current);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, secondDirectory), failed.Source);
+        Assert.Equal(secondSource, failed.Source);
         Assert.Equal("The replacement source could not be read.", failed.ErrorMessage);
     }
 
     [Fact]
     public async Task RefreshAsync_SameSource_RetainsConfirmedPluginListWhileDiscoveryRuns()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var replacement = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var gameDirectory = CreateGameDirectory();
+        var replacement = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Initial.esp"),
+            replacement));
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("Initial.esp");
-        await initialRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var initialConfirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
-        var replacementRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
+        var replacementRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.False(replacementRefresh.IsCompleted);
         Assert.Same(initialConfirmed, sut.Current.Confirmed);
@@ -585,24 +539,15 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_SameSourceExpectedFailure_RetainsConfirmedPluginList()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var replacement = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var gameDirectory = CreateGameDirectory();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Initial.esp"),
+            ScriptedDiscovery.Fails("The refreshed Plugin List could not be read.")));
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("Initial.esp");
-        await initialRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var initialConfirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
 
-        var replacementRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        replacement.Fail("The refreshed Plugin List could not be read.");
-        await replacementRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.Same(initialConfirmed, sut.Current.Confirmed);
         var failed = Assert.IsType<PluginListFailedState>(sut.Current);
@@ -932,22 +877,18 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_NewerRefreshOvertakesOlder_OnlyNewerResultCanPublish()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var older = discovery.Enqueue();
-        var newer = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var older = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            older,
+            ScriptedDiscovery.Completes("Newer.esp")));
 
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        var newerDirectory = CreateGameDirectory();
-        var newerRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory),
-            TestContext.Current.CancellationToken);
+        var newerSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await sut.RefreshAsync(newerSource, TestContext.Current.CancellationToken);
 
         Assert.True(older.CancellationToken.IsCancellationRequested);
-        newer.Complete("Newer.esp");
-        await newerRefresh;
         var newerState = sut.Current;
         var newerConfirmed = Assert.IsType<ConfirmedPluginList>(newerState.Confirmed);
         Assert.Equal(["Newer.esp"], newerConfirmed.Entries.Select(entry => entry.Name).ToArray());
@@ -957,7 +898,7 @@ public sealed class PluginListTests
         await olderRefresh;
 
         Assert.Same(newerState, sut.Current);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory), newerConfirmed.Source);
+        Assert.Equal(newerSource, newerConfirmed.Source);
     }
 
     /// <summary>
@@ -966,21 +907,16 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_OlderFailureAfterNewerReady_DoesNotOverwriteNewerState()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var older = discovery.Enqueue();
-        var newer = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var older = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            older,
+            ScriptedDiscovery.Completes("Newer.esp")));
 
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        var newerDirectory = CreateGameDirectory();
-        var newerRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory),
-            TestContext.Current.CancellationToken);
-
-        newer.Complete("Newer.esp");
-        await newerRefresh;
+        var newerSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await sut.RefreshAsync(newerSource, TestContext.Current.CancellationToken);
         var newerState = sut.Current;
         var newerConfirmed = Assert.IsType<ConfirmedPluginList>(newerState.Confirmed);
 
@@ -990,20 +926,17 @@ public sealed class PluginListTests
         Assert.Same(newerState, sut.Current);
         Assert.IsType<PluginListReadyState>(sut.Current);
         Assert.Equal(["Newer.esp"], newerConfirmed.Entries.Select(entry => entry.Name).ToArray());
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, newerDirectory), newerConfirmed.Source);
+        Assert.Equal(newerSource, newerConfirmed.Source);
     }
 
     [Fact]
     public async Task RefreshAsync_CurrentCallerCancellation_PublishesCancelledAndPropagates()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         using var callerCancellation = new CancellationTokenSource();
-        var gameDirectory = CreateGameDirectory();
-        var refresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            callerCancellation.Token);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        var refresh = sut.RefreshAsync(source, callerCancellation.Token);
         var refreshingStateRevision = sut.Current.StateRevision;
         var refreshingActivityRevision = sut.Current.ActivityRevision;
 
@@ -1013,7 +946,7 @@ public sealed class PluginListTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh);
         Assert.Null(sut.Current.Confirmed);
         var cancelled = Assert.IsType<PluginListCancelledState>(sut.Current);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory), cancelled.Source);
+        Assert.Equal(source, cancelled.Source);
         Assert.Equal(refreshingStateRevision + 1, sut.Current.StateRevision);
         Assert.Equal(refreshingActivityRevision + 1, sut.Current.ActivityRevision);
     }
@@ -1024,21 +957,15 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_SameSourceCallerCancellation_RetainsConfirmedPluginList()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var cancelling = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var cancelling = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Retained.esp"),
+            cancelling));
         using var callerCancellation = new CancellationTokenSource();
-        var gameDirectory = CreateGameDirectory();
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("Retained.esp");
-        await initialRefresh;
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
-        var refresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            callerCancellation.Token);
+        var refresh = sut.RefreshAsync(source, callerCancellation.Token);
 
         Assert.Same(confirmed, Assert.IsType<PluginListRefreshingState>(sut.Current).Confirmed);
         callerCancellation.Cancel();
@@ -1053,10 +980,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_SupersededThenCallerCancelled_PropagatesWithoutPublishingCancellation()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var older = discovery.Enqueue();
-        var newer = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var older = ScriptedDiscovery.HeldIgnoringCancellation();
+        var newer = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(older, newer));
         using var callerCancellation = new CancellationTokenSource();
         var olderRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
@@ -1084,10 +1010,10 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_RetirementCallbackFailure_CleansUpReplacementAndAllowsRetry()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var retired = discovery.Enqueue();
-        var retry = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var retired = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            retired,
+            ScriptedDiscovery.Completes("Retry.esp")));
         var retiredRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1104,12 +1030,10 @@ public sealed class PluginListTests
                 throw terminalNotificationFailure;
             }
         };
-        var replacementDirectory = CreateGameDirectory();
+        var replacementSource = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
         var propagated = await Assert.ThrowsAsync<AggregateException>(
-            () => sut.RefreshAsync(
-                PluginListSource.Create(GameRelease.SkyrimSE, replacementDirectory),
-                TestContext.Current.CancellationToken));
+            () => sut.RefreshAsync(replacementSource, TestContext.Current.CancellationToken));
 
         Assert.True(terminalNotificationAttempted);
         var primaryFailures = propagated.Flatten().InnerExceptions;
@@ -1117,7 +1041,7 @@ public sealed class PluginListTests
         Assert.DoesNotContain(terminalNotificationFailure, primaryFailures);
         Assert.True(retired.CancellationToken.IsCancellationRequested);
         var faulted = Assert.IsType<PluginListFaultedState>(sut.Current);
-        Assert.Equal(PluginListSource.Create(GameRelease.SkyrimSE, replacementDirectory), faulted.Source);
+        Assert.Equal(replacementSource, faulted.Source);
         var faultedStateRevision = sut.Current.StateRevision;
         var faultedActivityRevision = sut.Current.ActivityRevision;
 
@@ -1125,11 +1049,7 @@ public sealed class PluginListTests
         await retiredRefresh;
         Assert.Equal(faultedStateRevision, sut.Current.StateRevision);
         Assert.Equal(faultedActivityRevision, sut.Current.ActivityRevision);
-        var retryRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, replacementDirectory),
-            TestContext.Current.CancellationToken);
-        retry.Complete("Retry.esp");
-        await retryRefresh;
+        await sut.RefreshAsync(replacementSource, TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
         Assert.Equal(["Retry.esp"], confirmed.Entries.Select(entry => entry.Name).ToArray());
@@ -1138,9 +1058,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task Invalidate_ActiveRefresh_RetiresWorkAndSuppressesLatePublication()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1166,9 +1085,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task Invalidate_RetirementCallbackFailure_StillSignalsNoSourceState()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.HeldIgnoringCancellation();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1193,9 +1111,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task Dispose_ActiveRefresh_IsIdempotentAndPreventsLaterPublication()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.HeldIgnoringCancellation();
+        var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1222,9 +1139,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task RefreshAsync_InvalidArguments_DoNotRetireCurrentRefresh()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         var validRefresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1250,20 +1166,14 @@ public sealed class PluginListTests
     [InlineData(true)]
     public async Task RefreshAsync_CurrentProgrammingAndFatalDiscoveryFailures_PublishFaultedAndPropagate(bool fatal)
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var faulting = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
-        var gameDirectory = CreateGameDirectory();
-        var initialRefresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
-        initial.Complete("Retained.esp");
-        await initialRefresh;
+        var faulting = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Retained.esp"),
+            faulting));
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var confirmed = Assert.IsType<ConfirmedPluginList>(sut.Current.Confirmed);
-        var refresh = sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, gameDirectory),
-            TestContext.Current.CancellationToken);
+        var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         var refreshingStateRevision = sut.Current.StateRevision;
         var refreshingActivityRevision = sut.Current.ActivityRevision;
         var terminalNotificationAttempted = false;
@@ -1296,7 +1206,8 @@ public sealed class PluginListTests
     public async Task RefreshAsync_CurrentProgressObserverFailure_PublishesFaultedAndPropagates()
     {
         var observerFailure = new IOException("progress observer failed");
-        using var sut = new PluginList(new ProgressReportingPluginListGameLoadOrders());
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.ReportsProgressThenCompletes([(1, 1)])));
         sut.Changed += (_, _) =>
         {
             if (sut.Current is PluginListRefreshingState { ScannedCount: > 0 })
@@ -1316,10 +1227,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task Invalidate_ConfirmedPluginList_PublishesNoSourceState()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("User.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("User.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var confirmedRevision = sut.Current.StateRevision;
         var confirmedActivityRevision = sut.Current.ActivityRevision;
@@ -1340,14 +1250,13 @@ public sealed class PluginListTests
     [Fact]
     public async Task SetAdvancedMode_ConfirmedPluginList_ReProjectsSilentlyAndDropsBaseSelectionsOnHide()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders(
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed(
             "skyrim.ESM",
             "UserA.esp",
             "UPDATE.ESM",
-            "UserB.esp");
-        using var sut = new PluginList(discovery);
+            "UserB.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var initialVersion = sut.Current.Confirmed!.MembershipVersion;
         sut.Apply(new PluginSelectionByNameIntent(initialVersion, "UserB.esp", true));
@@ -1402,10 +1311,9 @@ public sealed class PluginListTests
     [Fact]
     public async Task SetAdvancedMode_NoBaseGamePluginsInDiscovery_StillAdvancesMembershipVersionAndUpdatesMode()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("UserA.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("UserA.esp"));
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var beforeToggle = sut.Current;
         var changedCount = 0;
@@ -1429,8 +1337,7 @@ public sealed class PluginListTests
     [Fact]
     public async Task SetAdvancedMode_UnchangedModeOrNoConfirmedList_DoesNotPublishState()
     {
-        var discovery = new DeterministicPluginListGameLoadOrders("Skyrim.esm", "User.esp");
-        using var sut = new PluginList(discovery);
+        using var sut = new PluginList(ScriptedGameLoadOrders.Fixed("Skyrim.esm", "User.esp"));
         var initial = sut.Current;
         var changedCount = 0;
         sut.Changed += (_, _) => changedCount++;
@@ -1444,7 +1351,7 @@ public sealed class PluginListTests
         Assert.Equal(0, changedCount);
 
         await sut.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var ready = Assert.IsType<PluginListReadyState>(sut.Current);
         Assert.Equal(AdvancedMode.On, ready.Confirmed.AdvancedMode);
@@ -1463,9 +1370,8 @@ public sealed class PluginListTests
     [Fact]
     public async Task SetAdvancedMode_DuringInFlightRefreshWithoutConfirmation_DoesNotCancelAndAppliesLatestModeOnCompletion()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var operation = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var operation = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(operation));
         var refresh = sut.RefreshAsync(
             PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
@@ -1501,42 +1407,46 @@ public sealed class PluginListTests
     public async Task SetAdvancedMode_RetainedConfirmationInNonReadyVariant_ReProjectsInPlacePreservingVariantAndActivityRevision(
         string variantName)
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var initial = discovery.Enqueue();
-        var second = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var inFlight = variantName == nameof(PluginListRefreshingState)
+            ? ScriptedDiscovery.Held()
+            : null;
+        var secondStep = variantName switch
+        {
+            nameof(PluginListRefreshingState) => (ScriptedDiscovery)inFlight!,
+            nameof(PluginListFailedState) => ScriptedDiscovery.Fails("load order unreadable"),
+            nameof(PluginListCancelledState) => ScriptedDiscovery.Cancels(),
+            nameof(PluginListFaultedState) => ScriptedDiscovery.Faults(new IOException("disk fault")),
+            _ => throw new ArgumentOutOfRangeException(nameof(variantName), variantName, null)
+        };
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp"),
+            secondStep));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var initialRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
-        initial.Complete("Skyrim.esm", "User.esp");
-        await initialRefresh;
+        await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         sut.Apply(new PluginSelectionByNameIntent(sut.Current.Confirmed!.MembershipVersion, "User.esp", true));
 
         Task? secondRefresh = null;
         if (variantName == nameof(PluginListRefreshingState))
         {
             secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
-            second.ReportProgress(2, 5);
+            inFlight!.ReportProgress(2, 5);
         }
         else if (variantName == nameof(PluginListFailedState))
         {
-            secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
-            second.Fail("load order unreadable");
-            await secondRefresh;
+            await sut.RefreshAsync(source, TestContext.Current.CancellationToken);
         }
         else if (variantName == nameof(PluginListCancelledState))
         {
             using var callerCancellation = new CancellationTokenSource();
-            secondRefresh = sut.RefreshAsync(source, callerCancellation.Token);
             await callerCancellation.CancelAsync();
-            second.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => secondRefresh);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                sut.RefreshAsync(source, callerCancellation.Token));
         }
         else
         {
-            secondRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
-            second.Fault(new IOException("disk fault"));
-            await Assert.ThrowsAsync<IOException>(() => secondRefresh);
+            await Assert.ThrowsAsync<IOException>(() =>
+                sut.RefreshAsync(source, TestContext.Current.CancellationToken));
         }
 
         var beforeToggle = sut.Current;
@@ -1559,11 +1469,11 @@ public sealed class PluginListTests
 
         if (variantName == nameof(PluginListRefreshingState))
         {
-            Assert.False(second.CancellationToken.IsCancellationRequested);
+            Assert.False(inFlight!.CancellationToken.IsCancellationRequested);
             var refreshing = Assert.IsType<PluginListRefreshingState>(afterToggle);
             Assert.Equal(2, refreshing.ScannedCount);
             Assert.Equal(5, refreshing.TotalCount);
-            second.Complete("Skyrim.esm", "User.esp", "New.esp");
+            inFlight.Complete("Skyrim.esm", "User.esp", "New.esp");
             await secondRefresh!;
             var completed = Assert.IsType<PluginListReadyState>(sut.Current);
             Assert.Equal(AdvancedMode.On, completed.Confirmed.AdvancedMode);
@@ -1585,17 +1495,15 @@ public sealed class PluginListTests
     [Fact]
     public async Task SetAdvancedMode_AfterInvalidateOrDifferentSourceSwitch_ClearsRetainedDiscoveryAndDoesNotPublish()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
-        var first = discovery.Enqueue();
-        var second = discovery.Enqueue();
-        var third = discovery.Enqueue();
-        using var sut = new PluginList(discovery);
+        var third = ScriptedDiscovery.Held();
+        using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "UserA.esp"),
+            ScriptedDiscovery.Completes("Skyrim.esm", "UserA.esp"),
+            third));
         var sourceA = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         var sourceB = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        var firstRefresh = sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
-        first.Complete("Skyrim.esm", "UserA.esp");
-        await firstRefresh;
+        await sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
 
         sut.Invalidate();
         var invalidated = sut.Current;
@@ -1607,9 +1515,7 @@ public sealed class PluginListTests
         Assert.Same(invalidated, sut.Current);
         Assert.Equal(0, changedCount);
 
-        var secondRefresh = sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
-        second.Complete("Skyrim.esm", "UserA.esp");
-        await secondRefresh;
+        await sut.RefreshAsync(sourceA, TestContext.Current.CancellationToken);
         Assert.Equal(AdvancedMode.On, sut.Current.Confirmed!.AdvancedMode);
 
         var thirdRefresh = sut.RefreshAsync(sourceB, TestContext.Current.CancellationToken);
@@ -1631,139 +1537,10 @@ public sealed class PluginListTests
         Assert.Equal(["UserB.esp"], ready.Confirmed.Entries.Select(static entry => entry.Name).ToArray());
     }
 
-    private sealed class DeterministicPluginListGameLoadOrders(params string[] pluginNames) : PluginListGameLoadOrdersStub
-    {
-        public string GameDirectory { get; } =
-            System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"deterministic-plugin-list-{Guid.NewGuid():N}");
-
-        public string DataDirectory => System.IO.Path.Combine(GameDirectory, "Data");
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(Discovered(pluginNames));
-        }
-    }
-
-    private sealed class FixedPluginListGameLoadOrders(AvailablePluginsDiscoveryResult result) : PluginListGameLoadOrdersStub
-    {
-        public string GameDirectory { get; } =
-            System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fixed-plugin-list-{Guid.NewGuid():N}");
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(result);
-        }
-    }
-
-    private sealed class ProgressReportingPluginListGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        /// <inheritdoc />
-        public override async Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            await Task.Yield();
-            cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report(new GameLoadOrderDiscoveryProgress(1, 1));
-            return Discovered([]);
-        }
-    }
-
     private static string CreateGameDirectory()
     {
-        return System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            $"controlled-plugin-list-{Guid.NewGuid():N}");
-    }
-
-    private sealed class ControlledPluginListGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        private readonly Queue<GameLoadOrdersStep> _steps = new();
-
-        public GameLoadOrdersStep Enqueue()
-        {
-            var step = new GameLoadOrdersStep();
-            _steps.Enqueue(step);
-            return step;
-        }
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            var step = _steps.Dequeue();
-            step.Start(gameRelease, canonicalDataDirectory, progress, cancellationToken);
-            return step.Completion.Task;
-        }
-    }
-
-    private sealed class GameLoadOrdersStep
-    {
-        private IProgress<GameLoadOrderDiscoveryProgress>? _progress;
-
-        public TaskCompletionSource<AvailablePluginsDiscoveryResult> Completion { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public CancellationToken CancellationToken { get; private set; }
-
-        public string? CanonicalDataDirectory { get; private set; }
-
-        public GameRelease GameRelease { get; private set; }
-
-        public IProgress<GameLoadOrderDiscoveryProgress>? Progress => _progress;
-
-        public void Start(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress,
-            CancellationToken cancellationToken)
-        {
-            GameRelease = gameRelease;
-            CanonicalDataDirectory = canonicalDataDirectory;
-            _progress = progress;
-            CancellationToken = cancellationToken;
-        }
-
-        public void Complete(params string[] pluginNames)
-        {
-            Completion.SetResult(PluginListGameLoadOrdersStub.Discovered(pluginNames));
-        }
-
-        public void Fail(string errorMessage)
-        {
-            Completion.SetResult(PluginListGameLoadOrdersStub.LocalAccessFailure(errorMessage));
-        }
-
-        public void Cancel()
-        {
-            Completion.SetCanceled(CancellationToken);
-        }
-
-        public void Fault(Exception exception)
-        {
-            Completion.SetException(exception);
-        }
-
-        public void ReportProgress(int scannedCount, int totalCount)
-        {
-            _progress?.Report(new GameLoadOrderDiscoveryProgress(scannedCount, totalCount));
-        }
+        return Path.Combine(
+            Path.GetTempPath(),
+            $"plugin-list-{Guid.NewGuid():N}");
     }
 }
