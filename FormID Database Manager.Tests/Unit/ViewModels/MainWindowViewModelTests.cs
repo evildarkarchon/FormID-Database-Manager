@@ -77,13 +77,13 @@ public class MainWindowViewModelTests
     }
 
     /// <summary>
-    /// Verifies that a changed projected GameRelease raises release and derived-state notifications.
+    ///     Verifies that a changed projected GameRelease raises only its public presentation notification.
     /// </summary>
     [Fact]
-    public void ApplyGameContextProjection_ChangedGameRelease_RaisesDependentNotifications()
+    public void ApplyGameContextProjection_ChangedGameRelease_RaisesPropertyChanged()
     {
         // Arrange
-        var notifiedProperties = new System.Collections.Generic.List<string>();
+        var notifiedProperties = new List<string>();
         _viewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName != null)
@@ -100,8 +100,7 @@ public class MainWindowViewModelTests
             AdvancedMode.Off);
 
         // Assert
-        Assert.Contains(nameof(MainWindowViewModel.SelectedGame), notifiedProperties);
-        Assert.Contains(nameof(MainWindowViewModel.IsGameSelected), notifiedProperties);
+        Assert.Equal([nameof(MainWindowViewModel.SelectedGame)], notifiedProperties);
         Assert.Equal(GameRelease.SkyrimSE, _viewModel.SelectedGame);
     }
 
@@ -110,27 +109,6 @@ public class MainWindowViewModelTests
     {
         // Assert
         Assert.Null(_viewModel.SelectedGame);
-    }
-
-    [Fact]
-    public void IsGameSelected_ReturnsFalse_WhenSelectedGameIsNull()
-    {
-        // Assert
-        Assert.False(_viewModel.IsGameSelected);
-    }
-
-    [Fact]
-    public void IsGameSelected_ReturnsTrue_WhenSelectedGameHasValue()
-    {
-        // Arrange
-        _viewModel.ApplyGameContextProjection(
-            GameRelease.Fallout4,
-            null,
-            [],
-            AdvancedMode.Off);
-
-        // Assert
-        Assert.True(_viewModel.IsGameSelected);
     }
 
     /// <summary>
@@ -152,9 +130,7 @@ public class MainWindowViewModelTests
             if (args.PropertyName is nameof(MainWindowViewModel.SelectedGame)
                 or nameof(MainWindowViewModel.GameDirectory)
                 or nameof(MainWindowViewModel.DetectedDirectories)
-                or nameof(MainWindowViewModel.AdvancedMode)
-                or nameof(MainWindowViewModel.IsGameSelected)
-                or nameof(MainWindowViewModel.HasMultipleDirectories))
+                or nameof(MainWindowViewModel.AdvancedMode))
             {
                 observedSnapshots.Add((
                     viewModel.SelectedGame,
@@ -183,8 +159,6 @@ public class MainWindowViewModelTests
         Assert.Equal(string.Empty, viewModel.GameDirectory);
         Assert.Equal([@"D:\Skyrim", @"C:\Skyrim"], viewModel.DetectedDirectories);
         Assert.True(viewModel.AdvancedMode);
-        Assert.True(viewModel.IsGameSelected);
-        Assert.True(viewModel.HasMultipleDirectories);
         Assert.NotEmpty(observedSnapshots);
         Assert.All(observedSnapshots, snapshot => Assert.Equal(
             (GameRelease.SkyrimSE, string.Empty, @"D:\Skyrim|C:\Skyrim", true),
@@ -245,38 +219,15 @@ public class MainWindowViewModelTests
         Assert.Throws<NotSupportedException>(() => collection.Add(@"Z:\Injected"));
     }
 
+    /// <summary>
+    ///     Verifies that updating available directories without changing any projected scalar property updates
+    ///     <see cref="MainWindowViewModel.DetectedDirectories" /> without raising spurious <c>PropertyChanged</c>
+    ///     notifications.
+    /// </summary>
     [Fact]
-    public void HasMultipleDirectories_ReturnsFalse_WhenEmpty()
+    public void ApplyGameContextProjection_ChangedDetectedDirectoriesOnly_DoesNotRaisePropertyChanged()
     {
-        // Assert
-        Assert.False(_viewModel.HasMultipleDirectories);
-    }
-
-    [Fact]
-    public void HasMultipleDirectories_ReturnsFalse_WhenSingleEntry()
-    {
-        // Arrange
-        ProjectGameContext(@"C:\Games\Fallout4");
-
-        // Assert
-        Assert.False(_viewModel.HasMultipleDirectories);
-    }
-
-    [Fact]
-    public void HasMultipleDirectories_ReturnsTrue_WhenMultipleEntries()
-    {
-        // Arrange
-        ProjectGameContext(@"C:\Games\Fallout4", @"D:\Games\Fallout4");
-
-        // Assert
-        Assert.True(_viewModel.HasMultipleDirectories);
-    }
-
-    [Fact]
-    public void HasMultipleDirectories_RaisesPropertyChanged_WhenDirectoriesChange()
-    {
-        // Arrange
-        var notifiedProperties = new System.Collections.Generic.List<string>();
+        var notifiedProperties = new List<string>();
         _viewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName != null)
@@ -285,11 +236,14 @@ public class MainWindowViewModelTests
             }
         };
 
-        // Act
-        ProjectGameContext(@"C:\Games\Fallout4", @"D:\Games\Fallout4");
+        _viewModel.ApplyGameContextProjection(
+            null,
+            null,
+            [@"C:\Games\Fallout4", @"D:\Games\Fallout4"],
+            AdvancedMode.Off);
 
-        // Assert
-        Assert.Contains(nameof(MainWindowViewModel.HasMultipleDirectories), notifiedProperties);
+        Assert.Equal([@"C:\Games\Fallout4", @"D:\Games\Fallout4"], _viewModel.DetectedDirectories);
+        Assert.Empty(notifiedProperties);
     }
 
     /// <summary>
@@ -369,6 +323,29 @@ public class MainWindowViewModelTests
 
         // Assert
         Assert.False(eventRaised);
+    }
+
+    [Fact]
+    public void FormIdListPath_SetToSameValue_DoesNotRaisePropertyChanged()
+    {
+        // Arrange
+        _viewModel.FormIdListPath = @"C:\Lists\formids.txt";
+        var eventRaised = false;
+        _viewModel.PropertyChanged += (_, _) => eventRaised = true;
+
+        // Act
+        _viewModel.FormIdListPath = @"C:\Lists\formids.txt";
+
+        // Assert
+        Assert.False(eventRaised);
+        Assert.Equal(@"C:\Lists\formids.txt", _viewModel.FormIdListPath);
+    }
+
+    [Fact]
+    public void PathProperties_NewViewModel_DefaultToEmptyString()
+    {
+        Assert.Equal(string.Empty, _viewModel.DatabasePath);
+        Assert.Equal(string.Empty, _viewModel.FormIdListPath);
     }
 
     #endregion
@@ -1780,18 +1757,6 @@ public class MainWindowViewModelTests
         params string[] pluginNames)
     {
         viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(pluginNames));
-    }
-
-    /// <summary>
-    /// Publishes one available-directory membership through the complete Game Context projection seam.
-    /// </summary>
-    private void ProjectGameContext(params string[] availableDirectories)
-    {
-        _viewModel.ApplyGameContextProjection(
-            _viewModel.SelectedGame,
-            string.IsNullOrEmpty(_viewModel.GameDirectory) ? null : _viewModel.GameDirectory,
-            availableDirectories,
-            _viewModel.AdvancedMode ? AdvancedMode.On : AdvancedMode.Off);
     }
 
     /// <summary>
