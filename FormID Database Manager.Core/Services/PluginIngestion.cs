@@ -13,14 +13,6 @@ internal sealed class PluginIngestion : IPluginIngestion
     private readonly IPluginReader _pluginReader;
 
     /// <summary>
-    ///     Creates production Plugin Ingestion with its Mutagen-backed Game Load Orders and Plugin reader.
-    /// </summary>
-    internal PluginIngestion()
-        : this(new GameLoadOrders(), new MutagenPluginReader())
-    {
-    }
-
-    /// <summary>
     ///     Creates Plugin Ingestion with a supplied load-order boundary and the production Plugin reader.
     /// </summary>
     /// <param name="gameLoadOrders">Game Load Orders used once to prepare the complete captured selection.</param>

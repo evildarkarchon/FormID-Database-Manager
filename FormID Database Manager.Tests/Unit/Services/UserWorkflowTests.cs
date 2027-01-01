@@ -17,7 +17,7 @@ using Xunit;
 
 namespace FormID_Database_Manager.Tests.Unit.Services;
 
-public class UserWorkflowTests
+public sealed class UserWorkflowTests : IDisposable
 {
     private const string GameDirectory = @"C:\Games\Skyrim";
     private const string DatabasePath = @"C:\Databases\formids.db";
@@ -31,16 +31,16 @@ public class UserWorkflowTests
     private readonly string _defaultDatabaseRoot =
         Path.Combine(Path.GetTempPath(), $"FormIdTests-DefaultRoot-{Guid.NewGuid():N}");
 
+    private readonly List<IDisposable> _disposables = [];
     private readonly SynchronousThreadDispatcher _dispatcher = new();
     private readonly Mock<IFileDialogService> _fileDialogService = new();
     private readonly GameInstallations _gameInstallations;
     private readonly InMemoryGameInstallationProbe _gameInstallationProbe = new();
-    private readonly PluginList _pluginList;
-    private readonly RecordingPluginListGameLoadOrders _pluginListGameLoadOrders;
     private readonly RecordingProcessingRunExecutor _processingRunExecutor;
     private readonly List<ProcessingRunRequest> _processingRuns = [];
-    private readonly List<PluginListSource> _refreshes = [];
     private readonly MainWindowViewModel _viewModel;
+    private ScriptedGameLoadOrders _loadOrders = ScriptedGameLoadOrders.Fixed();
+    private PluginList? _pluginList;
 
     public UserWorkflowTests()
     {
@@ -48,9 +48,29 @@ public class UserWorkflowTests
         // Game Installation resolution has no interface to mock: the real detection and location members run against
         // whatever layout and install records a test declares on the probe.
         _gameInstallations = new GameInstallations(_gameInstallationProbe);
-        _pluginListGameLoadOrders = new RecordingPluginListGameLoadOrders(_refreshes);
-        _pluginList = new PluginList(_pluginListGameLoadOrders);
         _processingRunExecutor = new RecordingProcessingRunExecutor(_processingRuns);
+    }
+
+    /// <summary>
+    /// Gets the Plugin List owned by the workflow under test.
+    /// </summary>
+    private PluginList PluginList =>
+        _pluginList ?? throw new InvalidOperationException("Create the User Workflow before reading its Plugin List.");
+
+    /// <summary>
+    /// Gets the Plugin List Sources requested from the scripted Game Load Orders, in discovery order.
+    /// </summary>
+    private IReadOnlyList<PluginListSource> Refreshes => _loadOrders.DiscoveredSources;
+
+    /// <summary>
+    /// Disposes any workflows and Plugin Lists created during the test in reverse creation order.
+    /// </summary>
+    public void Dispose()
+    {
+        for (var index = _disposables.Count - 1; index >= 0; index--)
+        {
+            _disposables[index].Dispose();
+        }
     }
 
     /// <summary>
@@ -70,7 +90,7 @@ public class UserWorkflowTests
 
         Assert.Equal(GameRelease.Fallout4, _viewModel.SelectedGame);
         Assert.Equal(browsedDirectory, _viewModel.GameDirectory);
-        Assert.Equal([PluginListSource.Create(GameRelease.Fallout4, browsedDirectory)], _refreshes);
+        Assert.Equal([PluginListSource.Create(GameRelease.Fallout4, browsedDirectory)], Refreshes);
     }
 
     /// <summary>
@@ -88,7 +108,7 @@ public class UserWorkflowTests
 
         Assert.Equal(GameRelease.SkyrimSE, _viewModel.SelectedGame);
         Assert.Equal(GameDirectory, _viewModel.GameDirectory);
-        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], _refreshes);
+        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], Refreshes);
     }
 
     /// <summary>
@@ -111,7 +131,7 @@ public class UserWorkflowTests
                 PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory),
                 PluginListSource.Create(GameRelease.SkyrimSE, secondDirectory)
             ],
-            _refreshes);
+            Refreshes);
     }
 
     /// <summary>
@@ -123,15 +143,15 @@ public class UserWorkflowTests
     public async Task SetAdvancedMode_On_ForwardsToTheGameContextWithoutRediscovering()
     {
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
-        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "User.esp"];
-        var sut = CreateSut();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp")));
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
 
         sut.SetAdvancedMode(true);
 
         Assert.True(_viewModel.AdvancedMode);
-        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], _refreshes);
-        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], Refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         Assert.Equal(AdvancedMode.On, confirmed.AdvancedMode);
         Assert.Equal(["Skyrim.esm", "User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
     }
@@ -144,18 +164,18 @@ public class UserWorkflowTests
     public async Task SetAdvancedMode_DisabledAfterEnabled_ForwardsOffToTheGameContextWithoutRediscovering()
     {
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
-        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "User.esp"];
-        var sut = CreateSut();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp")));
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         sut.SetAdvancedMode(true);
         Assert.True(_viewModel.AdvancedMode);
-        Assert.Equal(AdvancedMode.On, Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).AdvancedMode);
+        Assert.Equal(AdvancedMode.On, Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed).AdvancedMode);
 
         sut.SetAdvancedMode(false);
 
         Assert.False(_viewModel.AdvancedMode);
-        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], _refreshes);
-        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        Assert.Equal([PluginListSource.Create(GameRelease.SkyrimSE, GameDirectory)], Refreshes);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         Assert.Equal(AdvancedMode.Off, confirmed.AdvancedMode);
         Assert.Equal(["User.esp"], confirmed.Entries.Select(static entry => entry.Name).ToArray());
     }
@@ -277,7 +297,7 @@ public class UserWorkflowTests
         _viewModel.DatabasePath = DatabasePath;
         var sut = CreateSut();
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
-        Assert.Null(_pluginList.Current.Confirmed);
+        Assert.Null(PluginList.Current.Confirmed);
 
         await sut.ProcessFormIdsAsync();
 
@@ -299,12 +319,11 @@ public class UserWorkflowTests
         _gameInstallationProbe.WithFile(Path.Combine(browsedDirectory, "Data", "Fallout4.esm"));
         _fileDialogService.Setup(x => x.SelectGameDirectory())
             .ReturnsAsync(FileDialogResult.Success(browsedDirectory));
-        _pluginListGameLoadOrders.PluginNames = ["First.esp", "Second.esp"];
         _viewModel.DatabasePath = DatabasePath;
-        var sut = CreateSut();
+        var sut = CreateSut(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp"));
 
         await sut.BrowseGameDirectoryAsync();
-        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Second.esp", true);
         await sut.ProcessFormIdsAsync();
 
@@ -327,7 +346,7 @@ public class UserWorkflowTests
         {
             FormIdListPath = FormIdListPath
         };
-        var pluginList = new PluginList(_pluginListGameLoadOrders);
+        var pluginList = new PluginList(ScriptedGameLoadOrders.Unexpected());
         var processingRuns = new List<ProcessingRunRequest>();
         var executor = new RecordingProcessingRunExecutor(processingRuns);
         using var sut = new UserWorkflow(
@@ -361,8 +380,8 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_PluginRun_CapturesCanonicalConfirmedPluginListFactsInOrder()
     {
-        var sut = CreateSut();
-        var confirmed = await ConfirmPluginListAsync(sut, ["First.esp", "Second.esp", "Third.esp"]);
+        var sut = CreateSut(ScriptedGameLoadOrders.Fixed("First.esp", "Second.esp", "Third.esp"));
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Third.esp", true);
         sut.SetPluginSelection(confirmed.MembershipVersion, "First.esp", true);
 
@@ -380,23 +399,23 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_DuringSameSourceRefresh_CapturedRequestRemainsImmutable()
     {
-        var sut = CreateSut();
-        var confirmed = await ConfirmPluginListAsync(sut, ["First.esp", "Second.esp", "Third.esp"]);
+        var held = ScriptedDiscovery.Held();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("First.esp", "Second.esp", "Third.esp"),
+            held));
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "First.esp", true);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Third.esp", true);
 
-        var refreshCompletion = new TaskCompletionSource<AvailablePluginsDiscoveryResult>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        _pluginListGameLoadOrders.Handler = (_, _) => refreshCompletion.Task;
-        var refresh = _pluginList.RefreshAsync(confirmed.Source, TestContext.Current.CancellationToken);
+        var refresh = PluginList.RefreshAsync(confirmed.Source, TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         await sut.ProcessFormIdsAsync();
         var run = Assert.IsType<PluginProcessingRunRequest>(Assert.Single(_processingRuns));
 
-        refreshCompletion.SetResult(PluginListGameLoadOrdersStub.Discovered(
-            ["Third.esp", "Second.esp", "First.esp", "New.esp"]));
+        held.Complete("Third.esp", "Second.esp", "First.esp", "New.esp");
         await refresh;
-        var refreshed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var refreshed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         sut.SetPluginSelection(refreshed.MembershipVersion, "Second.esp", true);
 
         Assert.Equal(confirmed.Source.GameRelease, run.GameRelease);
@@ -416,17 +435,18 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_DuringSourceTransition_DoesNotMixOldSelectionWithNewGameContext()
     {
-        var sut = CreateSut();
-        var confirmed = await ConfirmPluginListAsync(sut, ["Old.esp"]);
+        var held = ScriptedDiscovery.Held();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Old.esp"),
+            held));
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Old.esp", true);
 
-        var refreshCompletion = new TaskCompletionSource<AvailablePluginsDiscoveryResult>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        _pluginListGameLoadOrders.Handler = (_, _) => refreshCompletion.Task;
         var transition = sut.SelectDetectedDirectoryAsync(@"D:\Games\Fallout4");
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         Assert.Equal(GameRelease.SkyrimSE, _viewModel.SelectedGame);
         Assert.Equal(@"D:\Games\Fallout4", _viewModel.GameDirectory);
-        Assert.Null(_pluginList.Current.Confirmed);
+        Assert.Null(PluginList.Current.Confirmed);
 
         await sut.ProcessFormIdsAsync();
 
@@ -435,7 +455,7 @@ public class UserWorkflowTests
             [ProcessingRunPresentation.Render(RunRejectionReason.PluginListLoading).Text],
             _viewModel.ErrorMessages);
 
-        refreshCompletion.SetResult(PluginListGameLoadOrdersStub.Discovered(["New.esp"]));
+        held.Complete("New.esp");
         await transition;
     }
 
@@ -446,8 +466,8 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_DuringReleaseProjection_UsesCapturedAuthoritativeContext()
     {
-        var sut = CreateSut();
-        var confirmed = await ConfirmPluginListAsync(sut, ["Old.esp"]);
+        var sut = CreateSut(ScriptedGameLoadOrders.Fixed("Old.esp"));
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Old.esp", true);
         _viewModel.DatabasePath = string.Empty;
         Task? reentrantRun = null;
@@ -478,13 +498,13 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_DuringDirectoryProjection_RejectsMismatchedConfirmation()
     {
-        var sut = CreateSut();
-        var confirmed = await ConfirmPluginListAsync(sut, ["Old.esp"]);
+        var held = ScriptedDiscovery.Held();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Old.esp"),
+            held));
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "Old.esp", true);
         _viewModel.DatabasePath = DatabasePath;
-        var refreshCompletion = new TaskCompletionSource<AvailablePluginsDiscoveryResult>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        _pluginListGameLoadOrders.Handler = (_, _) => refreshCompletion.Task;
         Task? reentrantRun = null;
         _viewModel.PropertyChanged += (_, args) =>
         {
@@ -503,7 +523,8 @@ public class UserWorkflowTests
             [ProcessingRunPresentation.Render(RunRejectionReason.PluginListLoading).Text],
             _viewModel.ErrorMessages);
 
-        refreshCompletion.SetResult(PluginListGameLoadOrdersStub.Discovered(["New.esp"]));
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
+        held.Complete("New.esp");
         await transition;
     }
 
@@ -518,8 +539,7 @@ public class UserWorkflowTests
     public async Task ProcessFormIdsAsync_StartupNotificationEditsInputs_UsesCapturedInputsUntilNextRun(
         string notification)
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         var edited = false;
 
         void EditInputs()
@@ -576,8 +596,7 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_StartingStatusChangesGameContext_UsesCapturedSourceAndSelection()
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         OnRunStatus(StartingStatus(), () => sut.SelectGameReleaseAsync(null).GetAwaiter().GetResult());
 
         await sut.ProcessFormIdsAsync();
@@ -625,8 +644,7 @@ public class UserWorkflowTests
     [InlineData(true)]
     public async Task ProcessFormIdsAsync_DefaultPathNotificationEditsModes_UsesCapturedModes(bool textRun)
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         _viewModel.DatabasePath = string.Empty;
         _viewModel.FormIdListPath = textRun ? FormIdListPath : string.Empty;
         _viewModel.PropertyChanged += (_, args) =>
@@ -651,8 +669,7 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_UpdateModeOn_CreatesReplaceModeRunRequest()
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         _viewModel.UpdateMode = true;
 
         await sut.ProcessFormIdsAsync();
@@ -671,8 +688,7 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_DryRunOn_CreatesADryRunRequest()
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         _viewModel.DryRun = true;
 
         await sut.ProcessFormIdsAsync();
@@ -704,8 +720,7 @@ public class UserWorkflowTests
     public async Task ProcessFormIdsAsync_PluginListRefreshDuringRun_KeepsTheRunOnTheProgressChannel(
         RefreshTrigger refreshTrigger)
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.Fallout4, @"C:\Games\Fallout4");
         // A different directory, because Browse to the current source is a no-op while its Plugin List is confirmed
         // and so would start no refresh to collide with the run.
@@ -749,11 +764,12 @@ public class UserWorkflowTests
     [Fact]
     public async Task ProcessFormIdsAsync_AdvancedModeToggleDuringRun_KeepsTheRunOnTheProgressChannelWithoutRefreshing()
     {
-        var sut = CreateSut();
+        var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp")));
         _viewModel.DatabasePath = DatabasePath;
-        var confirmed = await ConfirmPluginListAsync(sut, ["Skyrim.esm", "User.esp"]);
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "User.esp", true);
-        var refreshesBeforeRun = _refreshes.Count;
+        var refreshesBeforeRun = Refreshes.Count;
         var ingestingProgress = new IngestingPlugin("User.esp", 2, 5);
         var ingesting = ProcessingRunPresentation.Render(
             ingestingProgress,
@@ -776,7 +792,7 @@ public class UserWorkflowTests
         await sut.ProcessFormIdsAsync();
 
         Assert.Equal(ingesting.Status, statusAfterToggle);
-        Assert.Equal(refreshesBeforeRun, _refreshes.Count);
+        Assert.Equal(refreshesBeforeRun, Refreshes.Count);
         Assert.Equal(["Skyrim.esm", "User.esp"], _viewModel.Plugins.Select(static item => item.Name).ToArray());
         Assert.Equal([StartingStatus(), ingesting.Status, string.Empty], projectedStatuses);
     }
@@ -879,8 +895,7 @@ public class UserWorkflowTests
     [Fact]
     public async Task Dispose_DuringARun_CancelsTheRunWithoutWaitingForIt()
     {
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _processingRunExecutor.Gate = gate.Task;
         var run = sut.ProcessFormIdsAsync();
@@ -892,7 +907,7 @@ public class UserWorkflowTests
 
         Assert.False(run.IsCompleted);
         Assert.True(token.IsCancellationRequested);
-        Assert.Throws<ObjectDisposedException>(() => _pluginList.Invalidate());
+        Assert.Throws<ObjectDisposedException>(() => PluginList.Invalidate());
 
         gate.SetResult();
         await run;
@@ -911,8 +926,7 @@ public class UserWorkflowTests
     public async Task Dispose_RunCancellationCallbackThrows_PropagatesAndStillRetiresPluginList()
     {
         var callbackFailure = new InvalidOperationException("cancellation callback failed");
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _processingRunExecutor.Gate = gate.Task;
         _processingRunExecutor.OnExecute = token => token.Register(() => throw callbackFailure);
@@ -922,7 +936,7 @@ public class UserWorkflowTests
 
         Assert.Same(callbackFailure, Assert.Single(thrown.InnerExceptions));
         Assert.True(Assert.Single(_processingRunExecutor.ReceivedTokens).IsCancellationRequested);
-        Assert.Throws<ObjectDisposedException>(() => _pluginList.Invalidate());
+        Assert.Throws<ObjectDisposedException>(() => PluginList.Invalidate());
 
         gate.SetResult();
         await run;
@@ -948,8 +962,7 @@ public class UserWorkflowTests
     {
         var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowLookupToFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sut = CreateSut();
-        await ConfigureValidPluginProcessingRunAsync(sut);
+        var sut = await CreateConfiguredPluginRunWorkflowAsync();
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _processingRunExecutor.Gate = gate.Task;
         var run = sut.ProcessFormIdsAsync();
@@ -961,7 +974,7 @@ public class UserWorkflowTests
             () => sut.SelectGameReleaseAsync(GameRelease.Fallout4),
             TestContext.Current.CancellationToken);
         await lookupStarted.Task;
-        var refreshesBeforeDispose = _refreshes.Count;
+        var refreshesBeforeDispose = Refreshes.Count;
         string? directoryDuringCancel = null;
         var refreshesDuringCancel = -1;
         Assert.Single(_processingRunExecutor.ReceivedTokens).Register(() =>
@@ -969,7 +982,7 @@ public class UserWorkflowTests
             allowLookupToFinish.SetResult();
             selection.GetAwaiter().GetResult();
             directoryDuringCancel = _viewModel.GameDirectory;
-            refreshesDuringCancel = _refreshes.Count;
+            refreshesDuringCancel = Refreshes.Count;
         });
 
         sut.Dispose();
@@ -1008,19 +1021,19 @@ public class UserWorkflowTests
             Gate = gate.Task,
             OnExecute = token => token.Register(() => dispatcher.Drain())
         };
-        _pluginListGameLoadOrders.PluginNames = ["User.esp"];
+        var pluginList = new PluginList(ScriptedGameLoadOrders.Fixed("User.esp"));
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
-        var sut = new UserWorkflow(
+        using var sut = new UserWorkflow(
             viewModel,
             dispatcher,
             _fileDialogService.Object,
             _gameInstallations,
-            _pluginList,
+            pluginList,
             executor,
             _defaultDatabaseRoot);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         // The Plugin List is confirmed, but its projection is still waiting on the dispatcher.
-        Assert.NotNull(_pluginList.Current.Confirmed);
+        Assert.NotNull(pluginList.Current.Confirmed);
         Assert.NotEqual(0, dispatcher.PendingCount);
         Assert.Empty(viewModel.Plugins);
         // A FormID text run, which needs only the GameRelease, and an explicit path so no default is written back.
@@ -1103,19 +1116,19 @@ public class UserWorkflowTests
     [Fact]
     public async Task SelectAllAndNonePlugins_ActiveFilter_ApplyToCompleteConfirmedMembership()
     {
-        var sut = CreateSut();
-        await ConfirmPluginListAsync(sut, ["Visible.esp", "Hidden.esp", "AlsoHidden.esp"]);
+        var sut = CreateSut(ScriptedGameLoadOrders.Fixed("Visible.esp", "Hidden.esp", "AlsoHidden.esp"));
+        await ConfirmPluginListAsync(sut);
         _viewModel.PluginFilter = "Visible";
         Assert.Equal("Visible.esp", Assert.Single(_viewModel.FilteredPlugins).Name);
 
         sut.SelectAllPlugins();
 
-        var selected = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var selected = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         Assert.Equal(["Visible.esp", "Hidden.esp", "AlsoHidden.esp"], selected.SelectedPluginNames);
 
         sut.SelectNoPlugins();
 
-        Assert.Empty(Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).SelectedPluginNames);
+        Assert.Empty(Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed).SelectedPluginNames);
     }
 
     /// <summary>
@@ -1131,34 +1144,33 @@ public class UserWorkflowTests
     {
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
-        using var sut = CreateSut(viewModel, dispatcher);
-        _pluginListGameLoadOrders.PluginNames = ["Skyrim.esm", "First.esp"];
+        using var sut = CreateSut(viewModel, dispatcher, ScriptedGameLoadOrders.Fixed("Skyrim.esm", "First.esp"));
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         dispatcher.Drain();
-        var displayed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var displayed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         sut.SetPluginSelection(displayed.MembershipVersion, "First.esp", true);
         dispatcher.Drain();
         sut.SetAdvancedMode(true);
         // The newer membership is confirmed, but the screen still shows the one the user is clicking against.
-        var refreshed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var refreshed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         Assert.NotEqual(displayed.MembershipVersion, refreshed.MembershipVersion);
         Assert.Equal(displayed.MembershipVersion, viewModel.ProjectedMembershipVersion);
-        var stateRevisionBeforePress = _pluginList.Current.StateRevision;
+        var stateRevisionBeforePress = PluginList.Current.StateRevision;
 
         PressWholeListSelection(sut, selectAll);
 
-        Assert.Equal(stateRevisionBeforePress, _pluginList.Current.StateRevision);
+        Assert.Equal(stateRevisionBeforePress, PluginList.Current.StateRevision);
         Assert.Equal(
             ["First.esp"],
-            Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).SelectedPluginNames);
+            Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed).SelectedPluginNames);
 
         dispatcher.Drain();
         PressWholeListSelection(sut, selectAll);
 
         Assert.Equal(
             selectAll ? ["Skyrim.esm", "First.esp"] : [],
-            Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).SelectedPluginNames);
+            Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed).SelectedPluginNames);
     }
 
     /// <summary>
@@ -1173,21 +1185,20 @@ public class UserWorkflowTests
     {
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
-        using var sut = CreateSut(viewModel, dispatcher);
-        _pluginListGameLoadOrders.PluginNames = ["First.esp"];
+        using var sut = CreateSut(viewModel, dispatcher, ScriptedGameLoadOrders.Fixed("First.esp"));
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
-        var confirmed = Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        var confirmed = Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
         sut.SetPluginSelection(confirmed.MembershipVersion, "First.esp", !selectAll);
         Assert.Null(viewModel.ProjectedMembershipVersion);
-        var stateRevisionBeforePress = _pluginList.Current.StateRevision;
+        var stateRevisionBeforePress = PluginList.Current.StateRevision;
 
         PressWholeListSelection(sut, selectAll);
 
-        Assert.Equal(stateRevisionBeforePress, _pluginList.Current.StateRevision);
+        Assert.Equal(stateRevisionBeforePress, PluginList.Current.StateRevision);
         Assert.Equal(
             selectAll ? [] : ["First.esp"],
-            Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed).SelectedPluginNames);
+            Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed).SelectedPluginNames);
     }
 
     /// <summary>
@@ -1203,10 +1214,11 @@ public class UserWorkflowTests
     [InlineData(false, true)]
     public async Task SelectAllAndNonePlugins_AfterDispose_ThrowsObjectDisposedException(bool selectAll, bool projected)
     {
-        var sut = CreateSut();
+        var sut = CreateSut(projected
+            ? ScriptedGameLoadOrders.Fixed("First.esp")
+            : ScriptedGameLoadOrders.Unexpected());
         if (projected)
         {
-            _pluginListGameLoadOrders.PluginNames = ["First.esp"];
             _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
             await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
             Assert.NotNull(_viewModel.ProjectedMembershipVersion);
@@ -1237,12 +1249,22 @@ public class UserWorkflowTests
     }
 
     /// <summary>
-    /// Creates a workflow over a caller-supplied ViewModel and dispatcher, with the fixture's real Plugin List and
-    /// collaborators, so a test can hold the workflow's queued projections on a <see cref="RecordingThreadDispatcher" />.
+    /// Creates a workflow over a caller-supplied ViewModel and dispatcher, building a fresh Plugin List driven by the
+    /// given scripted Game Load Orders so a test can hold the workflow's queued projections on a
+    /// <see cref="RecordingThreadDispatcher" />.
     /// </summary>
-    private UserWorkflow CreateSut(MainWindowViewModel viewModel, IThreadDispatcher dispatcher)
+    /// <param name="viewModel">The ViewModel the workflow projects onto.</param>
+    /// <param name="dispatcher">The thread dispatcher used for ViewModel writes.</param>
+    /// <param name="loadOrders">The discovery script; defaults to every discovery confirming an empty Plugin set.</param>
+    private UserWorkflow CreateSut(
+        MainWindowViewModel viewModel,
+        IThreadDispatcher dispatcher,
+        ScriptedGameLoadOrders? loadOrders = null)
     {
-        return new UserWorkflow(
+        _loadOrders = loadOrders ?? _loadOrders;
+        _pluginList = new PluginList(_loadOrders);
+        _disposables.Add(_pluginList);
+        var sut = new UserWorkflow(
             viewModel,
             dispatcher,
             _fileDialogService.Object,
@@ -1250,11 +1272,18 @@ public class UserWorkflowTests
             _pluginList,
             _processingRunExecutor,
             _defaultDatabaseRoot);
+        _disposables.Add(sut);
+        return sut;
     }
 
-    private UserWorkflow CreateSut()
+    /// <summary>
+    /// Creates a workflow over the fixture's ViewModel and synchronous dispatcher, building a fresh Plugin List driven
+    /// by the given scripted Game Load Orders.
+    /// </summary>
+    /// <param name="loadOrders">The discovery script; defaults to every discovery confirming an empty Plugin set.</param>
+    private UserWorkflow CreateSut(ScriptedGameLoadOrders? loadOrders = null)
     {
-        return CreateSut(_viewModel, _dispatcher);
+        return CreateSut(_viewModel, _dispatcher, loadOrders);
     }
 
     /// <summary>
@@ -1294,51 +1323,28 @@ public class UserWorkflowTests
     /// <summary>
     /// Loads deterministic membership through the real Plugin List and returns its confirmation.
     /// </summary>
-    private async Task<ConfirmedPluginList> ConfirmPluginListAsync(
-        UserWorkflow sut,
-        IReadOnlyList<string> pluginNames)
+    private async Task<ConfirmedPluginList> ConfirmPluginListAsync(UserWorkflow sut)
     {
-        _pluginListGameLoadOrders.PluginNames = pluginNames;
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
 
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
 
-        return Assert.IsType<ConfirmedPluginList>(_pluginList.Current.Confirmed);
+        return Assert.IsType<ConfirmedPluginList>(PluginList.Current.Confirmed);
     }
 
     /// <summary>
-    /// Establishes one selected confirmed Plugin through the supported workflow boundary.
+    /// Creates a workflow with one confirmed and selected Plugin ready for a Plugin Processing Run.
     /// </summary>
-    private async Task ConfigureValidPluginProcessingRunAsync(UserWorkflow sut)
+    /// <remarks>
+    /// Uses <see cref="ScriptedGameLoadOrders.Fixed" /> so tests that trigger a subsequent mid-run Plugin List refresh
+    /// still complete discovery without running out of steps.
+    /// </remarks>
+    private async Task<UserWorkflow> CreateConfiguredPluginRunWorkflowAsync()
     {
+        var sut = CreateSut(ScriptedGameLoadOrders.Fixed("User.esp"));
         _viewModel.DatabasePath = DatabasePath;
-        var confirmed = await ConfirmPluginListAsync(sut, ["User.esp"]);
+        var confirmed = await ConfirmPluginListAsync(sut);
         sut.SetPluginSelection(confirmed.MembershipVersion, "User.esp", true);
-    }
-
-    private sealed class RecordingPluginListGameLoadOrders(List<PluginListSource> refreshes)
-        : PluginListGameLoadOrdersStub
-    {
-        public Func<PluginListSource, CancellationToken, Task<AvailablePluginsDiscoveryResult>>? Handler { get; set; }
-
-        public IReadOnlyList<string> PluginNames { get; set; } = [];
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var source = PluginListSource.Create(gameRelease, canonicalDataDirectory);
-            refreshes.Add(source);
-            if (Handler is not null)
-            {
-                return Handler(source, cancellationToken);
-            }
-
-            return Task.FromResult(Discovered(PluginNames));
-        }
+        return sut;
     }
 }

@@ -278,20 +278,22 @@ public sealed class PluginIngestionContractTests
     }
 
     /// <summary>
-    ///     Verifies public Processing Run construction does not expose Plugin Ingestion's Game Load Orders or Plugin
-    ///     reader dependencies without pinning unrelated constructor evolution.
+    ///     Verifies Processing Run construction does not expose Plugin Ingestion's Game Load Orders or Plugin reader
+    ///     dependencies without pinning unrelated constructor evolution.
     /// </summary>
     [Fact]
-    public void ProcessingRunExecutor_PublicConstruction_ExposesNoPluginIngestionAdapters()
+    public void ProcessingRunExecutor_Construction_ExposesNoPluginIngestionAdapters()
     {
-        var publicDependencyTypes = typeof(ProcessingRunExecutor)
-            .GetConstructors()
+        var dependencyTypes = typeof(ProcessingRunExecutor)
+            .GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .SelectMany(constructor => constructor.GetParameters())
             .Select(parameter => parameter.ParameterType)
             .ToArray();
 
-        Assert.DoesNotContain(typeof(IGameLoadOrders), publicDependencyTypes);
-        Assert.DoesNotContain(typeof(IPluginReader), publicDependencyTypes);
+        // Guards the guard: constructor inspection must see real parameters rather than passing on an empty list.
+        Assert.NotEmpty(dependencyTypes);
+        Assert.DoesNotContain(typeof(IGameLoadOrders), dependencyTypes);
+        Assert.DoesNotContain(typeof(IPluginReader), dependencyTypes);
     }
 
     /// <summary>

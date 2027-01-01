@@ -476,8 +476,7 @@ public sealed class GameContextTests : IDisposable
         var allowLookupToFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Held, so the manual directory's discovery is still in flight when the older lookup finishes, and only then
         // ends in an expected local-access failure.
-        var discovery = new HeldDiscovery(
-            PluginListGameLoadOrdersStub.LocalAccessFailure("selected release does not match directory"));
+        var discovery = ScriptedDiscovery.Held();
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, @"C:\Automatic\Skyrim");
         GateInstalledLocationLookup(GameRelease.SkyrimSE, lookupStarted, allowLookupToFinish);
         var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(discovery));
@@ -491,6 +490,7 @@ public sealed class GameContextTests : IDisposable
         await lookupStarted.Task;
 
         var directorySelection = sut.SelectDetectedDirectoryAsync(manualDirectory);
+        await discovery.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         AssertReports(expectedReports);
         Assert.Equal(@"D:\Games\Skyrim\Data", Assert.Single(Refreshes).DataDirectory);
@@ -501,7 +501,7 @@ public sealed class GameContextTests : IDisposable
         AssertReports(expectedReports);
         Assert.Single(Refreshes);
 
-        discovery.Release();
+        discovery.Fail("selected release does not match directory");
         await directorySelection;
 
         AssertReports(expectedReports);
@@ -624,20 +624,12 @@ public sealed class GameContextTests : IDisposable
     [Fact]
     public async Task SetAdvancedMode_DuringInFlightDiscovery_DoesNotCancelAndProjectsWithLatestModeOnCompletion()
     {
-        var held = ScriptedDiscovery.Held("Skyrim.esm", "User.esp");
+        var held = ScriptedDiscovery.Held();
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
         var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(held));
-        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        PluginList.Changed += (_, _) =>
-        {
-            if (PluginList.Current is PluginListRefreshingState)
-            {
-                refreshStarted.TrySetResult();
-            }
-        };
 
         var selection = sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
-        await refreshStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         Assert.IsType<PluginListRefreshingState>(PluginList.Current);
         Assert.Single(Refreshes);
 
@@ -647,7 +639,7 @@ public sealed class GameContextTests : IDisposable
         Assert.IsType<PluginListRefreshingState>(PluginList.Current);
         Assert.Equal(AdvancedMode.On, sut.Current.AdvancedMode);
 
-        held.Release();
+        held.Complete("Skyrim.esm", "User.esp");
         await selection;
 
         AssertSingleRefresh(GameDirectory, GameRelease.SkyrimSE, AdvancedMode.On);

@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
@@ -56,7 +55,7 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             ],
             TestContext.Current.CancellationToken);
 
-        var executor = new ProcessingRunExecutor();
+        var executor = CreateTextFileRunExecutor();
         var reports = new List<ProcessingRunProgress>();
         var progress = new SynchronousProgress<ProcessingRunProgress>(reports.Add);
         var request = new FormIdTextProcessingRunRequest(
@@ -136,8 +135,8 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             dispatcher,
             new Mock<IFileDialogService>(MockBehavior.Strict).Object,
             new GameInstallations(new InMemoryGameInstallationProbe()),
-            new PluginList(new NoDiscoveryGameLoadOrders()),
-            new ProcessingRunExecutor(),
+            new PluginList(ScriptedGameLoadOrders.Unexpected()),
+            CreateTextFileRunExecutor(),
             defaultDatabaseRoot);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
         Assert.False(Directory.Exists(defaultDatabaseRoot));
@@ -229,19 +228,15 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
     }
 
     /// <summary>
-    ///     Game Load Orders for a run that must never discover Plugins; discovery fails the test loudly.
+    ///     Composes a real FormID text-file executor whose Plugin Ingestion fails loudly if touched, proving text-file
+    ///     runs never consult Plugin Ingestion or Mutagen.
     /// </summary>
-    private sealed class NoDiscoveryGameLoadOrders : PluginListGameLoadOrdersStub
+    private static ProcessingRunExecutor CreateTextFileRunExecutor()
     {
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            throw new InvalidOperationException("This run declares no installed directory, so nothing may discover.");
-        }
+        return new ProcessingRunExecutor(
+            new UnexpectedPluginIngestion(),
+            new FormIdTextIngestion(),
+            new FormIdRecordStoreSessionOpener());
     }
 
     /// <summary>

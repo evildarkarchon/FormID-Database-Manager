@@ -347,15 +347,7 @@ public class CoreProjectBoundaryTests
     [Fact]
     public void ProductionSources_SqliteOwnership_RemainsInsideFormIdRecordStore()
     {
-        var repositoryRoot = FindRepositoryRoot();
-
-        var productionSqliteOwners = GetProductionProjectDirectories(repositoryRoot)
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains("Microsoft.Data.Sqlite", StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(repositoryRoot, path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
+        var productionSqliteOwners = FindProductionSourcesContaining("Microsoft.Data.Sqlite");
 
         Assert.Equal(
             new[] { Path.Combine("FormID Database Manager.Core", "Services", "FormIdRecordStore.cs") },
@@ -743,14 +735,7 @@ public class CoreProjectBoundaryTests
     [Fact]
     public void ProductionSources_PluginListSourceCreation_HappensOnlyInTheGameContext()
     {
-        var repositoryRoot = FindRepositoryRoot();
-        var sourceCreators = GetProductionProjectDirectories(repositoryRoot)
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains("PluginListSource.Create(", StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(repositoryRoot, path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
+        var sourceCreators = FindProductionSourcesContaining("PluginListSource.Create(");
 
         Assert.Equal([Path.Combine("FormID Database Manager.Core", "Services", "GameContext.cs")], sourceCreators);
     }
@@ -850,41 +835,68 @@ public class CoreProjectBoundaryTests
 
     /// <summary>
     ///     Verifies FormID Text Ingestion has one implementation, constructed only by the User Workflow's production
-    ///     composition and the executor's test-only parameterless constructor, and that the Processing Run does not
-    ///     read FormID text files itself (ADR-0001).
+    ///     composition, and that the Processing Run does not read FormID text files itself (ADR-0001).
     /// </summary>
     [Fact]
     public void CoreServices_FormIdTextIngestion_IsComposedByUserWorkflowAndOwnsTextFileReading()
     {
-        var repositoryRoot = FindRepositoryRoot();
         var coreProjectDirectory = GetCoreProjectDirectory();
         var implementations = typeof(FormIdTextIngestion).Assembly
             .GetTypes()
             .Where(type => !type.IsAbstract && typeof(IFormIdTextIngestion).IsAssignableFrom(type))
             .ToArray();
-        var constructingSources = GetProductionProjectDirectories(repositoryRoot)
-            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
-            .Where(path => !IsBuildOutput(path))
-            .Where(path => File.ReadAllText(path).Contains("new FormIdTextIngestion(", StringComparison.Ordinal))
-            .Select(path => Path.GetRelativePath(repositoryRoot, path))
-            .OrderBy(static path => path, StringComparer.Ordinal)
-            .ToArray();
+        var constructingSources = FindProductionSourcesContaining("new FormIdTextIngestion(");
         var processingRunSource =
             File.ReadAllText(Path.Combine(coreProjectDirectory, "Services", "ProcessingRun.cs"));
 
         Assert.Equal([typeof(FormIdTextIngestion)], implementations);
-        // ProcessingRun.cs constructs it only in the parameterless constructor tests use; production composes the
-        // executor in UserWorkflow.Create.
         Assert.Equal(
-            [
-                Path.Combine("FormID Database Manager.Core", "Services", "ProcessingRun.cs"),
-                Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")
-            ],
+            [Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")],
             constructingSources);
         Assert.All(
             ["FileInfo", "FileStream", "StreamReader"],
             fileReadingMember =>
                 Assert.DoesNotContain(fileReadingMember, processingRunSource, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="UserWorkflow.Create" /> is the sole production site constructing
+    ///     <see cref="ProcessingRunExecutor" /> and <see cref="PluginIngestion" /> (ADR-0017).
+    /// </summary>
+    /// <param name="constructionExpression">The collaborator construction call scanned across production sources.</param>
+    [Theory]
+    [InlineData("new ProcessingRunExecutor(")]
+    [InlineData("new PluginIngestion(")]
+    public void ProductionSources_ProcessingRunAndPluginIngestionComposition_HappensOnlyInUserWorkflow(
+        string constructionExpression)
+    {
+        var constructingSources = FindProductionSourcesContaining(constructionExpression);
+
+        Assert.Equal(
+            [Path.Combine("FormID Database Manager.Core", "Services", "UserWorkflow.cs")],
+            constructingSources);
+    }
+
+    /// <summary>
+    ///     Pins <see cref="ProcessingRunExecutor" /> to its single internal three-dependency constructor, ensuring no
+    ///     test-only parameterless constructor bypasses <see cref="UserWorkflow.Create" /> composition (ADR-0001,
+    ///     ADR-0017).
+    /// </summary>
+    [Fact]
+    public void ProcessingRunExecutor_Constructors_HasSingleInternalDependencyConstructor()
+    {
+        var constructors = typeof(ProcessingRunExecutor).GetConstructors(
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        var constructor = Assert.Single(constructors);
+
+        Assert.True(constructor.IsAssembly);
+        Assert.Equal(
+            [
+                typeof(IPluginIngestion),
+                typeof(IFormIdTextIngestion),
+                typeof(IFormIdRecordStoreSessionOpener)
+            ],
+            constructor.GetParameters().Select(static parameter => parameter.ParameterType).ToArray());
     }
 
     /// <summary>
@@ -1059,6 +1071,24 @@ public class CoreProjectBoundaryTests
     {
         return candidate.Equals(prefix, StringComparison.OrdinalIgnoreCase)
                || candidate.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    ///     Finds every production C# source file in the solution whose text contains <paramref name="token" />,
+    ///     returning sorted repository-relative paths.
+    /// </summary>
+    /// <param name="token">The ordinal substring to search for across production C# sources.</param>
+    /// <returns>Repository-relative paths of matching production source files in ordinal order.</returns>
+    private static string[] FindProductionSourcesContaining(string token)
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        return GetProductionProjectDirectories(repositoryRoot)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
+            .Where(path => !IsBuildOutput(path))
+            .Where(path => File.ReadAllText(path).Contains(token, StringComparison.Ordinal))
+            .Select(path => Path.GetRelativePath(repositoryRoot, path))
+            .OrderBy(static path => path, StringComparer.Ordinal)
+            .ToArray();
     }
 
     /// <summary>
