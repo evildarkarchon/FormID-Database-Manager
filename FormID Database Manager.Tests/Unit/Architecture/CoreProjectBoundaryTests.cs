@@ -908,6 +908,95 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
+    ///     Verifies that <see cref="FormIdRecordStore" /> exposes no non-private instance surface outside
+    ///     <see cref="IFormIdRecordStoreSession" /> (keeping <see cref="IFormIdTextRowWriter.WriteTextRowsAsync" />
+    ///     explicit), restricts non-private static methods strictly to <see cref="FormIdRecordStore.OpenAsync" /> and
+    ///     <see cref="FormIdRecordStore.RunGuardedTransactionAsync{TResult}" />, and that Core contains neither
+    ///     <c>FormIdStoredRecord</c> nor <c>FormIdRecordQuery</c> (ADR-0001).
+    /// </summary>
+    [Fact]
+    public void FormIdRecordStore_Surface_MatchesSessionInterfaceAndAllowedStaticMethods()
+    {
+        var storeType = typeof(FormIdRecordStore);
+        var sessionType = typeof(IFormIdRecordStoreSession);
+        var sessionInterfaces = new[] { sessionType }
+            .Concat(sessionType.GetInterfaces())
+            .Distinct()
+            .OrderBy(static iface => iface.FullName, StringComparer.Ordinal)
+            .ToArray();
+        var implementedInterfaces = storeType
+            .GetInterfaces()
+            .OrderBy(static iface => iface.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(sessionInterfaces, implementedInterfaces);
+
+        var sessionTargetMethods = sessionInterfaces
+            .SelectMany(iface => storeType.GetInterfaceMap(iface).TargetMethods)
+            .Distinct()
+            .ToArray();
+        var expectedNonPrivateInstanceMethods = sessionTargetMethods
+            .Where(static method => !method.IsPrivate)
+            .OrderBy(static method => method.Name, StringComparer.Ordinal)
+            .ThenBy(static method => method.ToString(), StringComparer.Ordinal)
+            .ToArray();
+        var actualNonPrivateInstanceMethods = storeType
+            .GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+            .Where(static method => !method.IsPrivate)
+            .OrderBy(static method => method.Name, StringComparer.Ordinal)
+            .ThenBy(static method => method.ToString(), StringComparer.Ordinal)
+            .ToArray();
+
+        // Guards the guard: confirm the session hierarchy still maps the expected write and lifecycle methods.
+        Assert.Equal(
+            [
+                nameof(IAsyncDisposable.DisposeAsync),
+                nameof(IFormIdRecordStoreSession.OptimizeAsync),
+                nameof(IPluginFormIdRecordWriter.WritePluginAsync)
+            ],
+            expectedNonPrivateInstanceMethods.Select(static method => method.Name).ToArray());
+        Assert.Equal(expectedNonPrivateInstanceMethods, actualNonPrivateInstanceMethods);
+
+        // Explicit interface implementation compiles as private so callers reach text-row writes only via the role.
+        var textRowWriterTarget = Assert.Single(storeType.GetInterfaceMap(typeof(IFormIdTextRowWriter)).TargetMethods);
+        Assert.True(textRowWriterTarget.IsPrivate);
+
+        const BindingFlags allDeclaredMembers = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public |
+                                                BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        Assert.DoesNotContain(storeType.GetConstructors(allDeclaredMembers), static ctor => !ctor.IsPrivate);
+        Assert.DoesNotContain(
+            storeType.GetProperties(allDeclaredMembers),
+            static prop => prop.GetMethod is { IsPrivate: false } || prop.SetMethod is { IsPrivate: false });
+        Assert.DoesNotContain(
+            storeType.GetEvents(allDeclaredMembers),
+            static evt => evt.AddMethod is { IsPrivate: false } || evt.RemoveMethod is { IsPrivate: false });
+        Assert.DoesNotContain(storeType.GetFields(allDeclaredMembers), static field => !field.IsPrivate);
+
+        var nonPrivateStaticMethods = storeType
+            .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+            .Where(static method => !method.IsPrivate)
+            .OrderBy(static method => method.Name, StringComparer.Ordinal)
+            .ThenBy(static method => method.ToString(), StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(
+            [
+                nameof(FormIdRecordStore.OpenAsync),
+                nameof(FormIdRecordStore.RunGuardedTransactionAsync)
+            ],
+            nonPrivateStaticMethods.Select(static method => method.Name).ToArray());
+        Assert.True(nonPrivateStaticMethods[0].IsPublic);
+        Assert.True(nonPrivateStaticMethods[1].IsAssembly);
+
+        var coreAssembly = storeType.Assembly;
+        Assert.Null(coreAssembly.GetType("FormID_Database_Manager.Services.FormIdStoredRecord"));
+        Assert.Null(coreAssembly.GetType("FormID_Database_Manager.Services.FormIdRecordQuery"));
+        Assert.DoesNotContain(
+            coreAssembly.GetTypes(),
+            static type => type.Name is "FormIdStoredRecord" or "FormIdRecordQuery");
+    }
+
+    /// <summary>
     ///     Verifies the Core assembly exposes only the single aggregate Plugin Ingestion implementation.
     /// </summary>
     [Fact]
