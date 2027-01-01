@@ -38,15 +38,15 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_FailedDifferentSource_ClearsItemsAndReportsErrors()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Old.esp"]),
-            PluginListGameLoadOrdersStub.LocalAccessFailure("new source unavailable"));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Old.esp"),
+            ScriptedDiscovery.Fails("new source unavailable"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         await pluginList.RefreshAsync(
@@ -68,7 +68,11 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_QueuedOlderProgressAfterNewerReady_UsesLatestStateOnly()
     {
-        var discovery = new OvertakingPluginListGameLoadOrders();
+        // Ignore retirement deliberately so the test can release an obsolete result after the newer terminal state.
+        var older = ScriptedDiscovery.HeldIgnoringCancellation();
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            older,
+            ScriptedDiscovery.Completes("Newer.esp"));
         using var pluginList = new PluginList(discovery);
         pluginList.SetAdvancedMode(AdvancedMode.On);
         var dispatcher = new RecordingThreadDispatcher();
@@ -76,16 +80,13 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         Assert.True(dispatcher.RunNext());
 
-        var olderRefresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
-        await discovery.OlderStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
-        discovery.ReportOlderProgress(4, 8);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        var olderRefresh = pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await older.Started.WaitAsync(TestContext.Current.CancellationToken);
+        older.ReportProgress(4, 8);
 
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
-        discovery.CompleteOlder("Older.esp");
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+        older.Complete("Older.esp");
         await olderRefresh;
 
         Assert.True(dispatcher.RunNext());
@@ -106,8 +107,7 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Dispose_QueuedAndSubsequentSignals_PreventsViewModelMutation()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Ignored.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes("Ignored.esp"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
@@ -126,7 +126,7 @@ public sealed class PluginListPresentationAdapterTests
         var postCountAfterDispose = dispatcher.PostCount;
 
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         Assert.Equal(postCountAfterDispose, dispatcher.PostCount);
@@ -140,17 +140,18 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_CurrentCallerCancellation_ClearsScanningWithoutTerminalMessage()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         using var cancellation = new CancellationTokenSource();
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             cancellation.Token);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
-        discovery.ReportProgress(1, 4);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
+        held.ReportProgress(1, 4);
         Assert.True(viewModel.IsProgressVisible);
 
         cancellation.Cancel();
@@ -169,20 +170,21 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_CurrentDiscoveryFault_ClearsScanningWithoutTerminalMessage()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
-        discovery.ReportProgress(1, 4);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
+        held.ReportProgress(1, 4);
         Assert.True(viewModel.IsProgressVisible);
         var exception = new InvalidOperationException("Synthetic discovery fault.");
 
-        discovery.Fault(exception);
+        held.Fault(exception);
 
         var propagated = await Record.ExceptionAsync(() => refresh);
         Assert.Same(exception, propagated);
@@ -199,22 +201,19 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_FailedSameSource_RetainsItemsAndReportsErrorsOnce()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Selected.esp"]),
-            PluginListGameLoadOrdersStub.LocalAccessFailure("load order failure"));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Selected.esp"),
+            ScriptedDiscovery.Fails("load order failure"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var membershipVersion = pluginList.Current.Confirmed!.MembershipVersion;
         pluginList.Apply(new PluginSelectionByNameIntent(membershipVersion, "Selected.esp", true));
 
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         var projected = Assert.Single(viewModel.Plugins);
         Assert.Equal("Selected.esp", projected.Name);
@@ -235,20 +234,17 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_StructurallyEqualFailures_PresentsEachActivityOccurrence()
     {
-        var failure = PluginListGameLoadOrdersStub.LocalAccessFailure("load order failure");
-        var discovery = new SequencedPluginListGameLoadOrders(failure, failure);
+        var failure = ScriptedDiscovery.Fails("load order failure");
+        var discovery = ScriptedGameLoadOrders.Sequenced(failure, failure);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var firstFailure = pluginList.Current;
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var secondFailure = pluginList.Current;
 
         var firstFailed = Assert.IsType<PluginListFailedState>(firstFailure);
@@ -272,14 +268,14 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_SelectionOnlyRevision_UpdatesItemsWithoutDuplicatingReadyMessage()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["First.esp", "Second.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("First.esp", "Second.esp"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var membershipVersion = pluginList.Current.Confirmed!.MembershipVersion;
         var projectedSecond = viewModel.Plugins[1];
@@ -300,15 +296,15 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_EachMembership_RecordsProjectedMembershipVersion()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["First.esp"]),
-            PluginListGameLoadOrdersStub.Discovered(["First.esp", "Second.esp"]),
-            PluginListGameLoadOrdersStub.LocalAccessFailure("new source unavailable"));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("First.esp"),
+            ScriptedDiscovery.Completes("First.esp", "Second.esp"),
+            ScriptedDiscovery.Fails("new source unavailable"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
-        var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var firstVersion = pluginList.Current.Confirmed!.MembershipVersion;
 
@@ -341,7 +337,7 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_EmptyMembershipAfterNoList_RecordsProjectedMembershipVersion()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(PluginListGameLoadOrdersStub.Discovered([]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes());
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
@@ -349,7 +345,7 @@ public sealed class PluginListPresentationAdapterTests
         Assert.Null(viewModel.ProjectedMembershipVersion);
 
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         var confirmed = Assert.IsType<ConfirmedPluginList>(pluginList.Current.Confirmed);
@@ -365,14 +361,14 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_EmptyMembershipAfterEmptyMembership_RecordsNewerProjectedMembershipVersion()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered([]),
-            PluginListGameLoadOrdersStub.Discovered([]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes(),
+            ScriptedDiscovery.Completes());
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
-        var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
         await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
         var firstVersion = Assert.IsType<ConfirmedPluginList>(pluginList.Current.Confirmed).MembershipVersion;
 
@@ -390,7 +386,8 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_RefreshingState_MapsCountsAndReadyClearsProgress()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         pluginList.SetAdvancedMode(AdvancedMode.On);
         var dispatcher = new SynchronousThreadDispatcher();
@@ -398,15 +395,15 @@ public sealed class PluginListPresentationAdapterTests
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         Assert.True(viewModel.IsProgressVisible);
         Assert.Equal("Scanning plugins...", viewModel.ProgressStatus);
         Assert.Equal(0, viewModel.ProgressValue);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
-        discovery.ReportProgress(3, 12);
+        held.ReportProgress(3, 12);
 
         Assert.True(viewModel.IsProgressVisible);
         Assert.Equal("Scanning plugins... (3/12)", viewModel.ProgressStatus);
@@ -419,7 +416,7 @@ public sealed class PluginListPresentationAdapterTests
             membershipWasVisibleBeforeReadyMessage = true;
         };
 
-        discovery.Complete("User.esp");
+        held.Complete("User.esp");
         await refresh;
 
         Assert.True(membershipWasVisibleBeforeReadyMessage);
@@ -434,21 +431,18 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Changed_QueuedProjection_ReadsLatestCurrentStateWhenCallbackExecutes()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Older.esp"]),
-            PluginListGameLoadOrdersStub.Discovered(["Newer.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Older.esp"),
+            ScriptedDiscovery.Completes("Newer.esp"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         Assert.True(dispatcher.RunNext());
 
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
-        await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
-            TestContext.Current.CancellationToken);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
 
         Assert.Empty(viewModel.Plugins);
 
@@ -471,14 +465,14 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_AdvancedModeToggle_UpdatesMembershipSilentlyWithoutScanFlickerOrLoadedMessage()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Skyrim.esm", "User.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var initialVersion = pluginList.Current.Confirmed!.MembershipVersion;
         pluginList.Apply(new PluginSelectionByNameIntent(initialVersion, "User.esp", true));
@@ -537,8 +531,8 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_UiThreadChanges_ProjectsInlineWithoutPosting()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Skyrim.esm", "User.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Skyrim.esm", "User.esp"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var viewModel = new MainWindowViewModel(dispatcher);
@@ -549,7 +543,7 @@ public sealed class PluginListPresentationAdapterTests
         Assert.Null(viewModel.ProjectedMembershipVersion);
 
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
 
         Assert.Equal(0, dispatcher.PostCount);
@@ -581,7 +575,8 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Changed_OffThreadBurst_CoalescesIntoSinglePostedDrain()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
         var viewModel = new MainWindowViewModel(dispatcher);
@@ -591,15 +586,15 @@ public sealed class PluginListPresentationAdapterTests
 
         var postCountBeforeBurst = dispatcher.PostCount;
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         // Emit multiple progress signals and completion before any UI drain runs.
-        discovery.ReportProgress(1, 10);
-        discovery.ReportProgress(5, 10);
-        discovery.ReportProgress(9, 10);
-        discovery.Complete("Alpha.esp", "Beta.esp");
+        held.ReportProgress(1, 10);
+        held.ReportProgress(5, 10);
+        held.ReportProgress(9, 10);
+        held.Complete("Alpha.esp", "Beta.esp");
         await refresh;
 
         Assert.Equal(postCountBeforeBurst + 1, dispatcher.PostCount);
@@ -627,15 +622,15 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Changed_WhenOffThreadPostThrows_ClearsScheduledFlagAndRetriesOnNextSignal()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Alpha.esp", "Beta.esp"]));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Alpha.esp", "Beta.esp"));
         using var pluginList = new PluginList(discovery);
         var innerDispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var dispatcher = new FaultingThreadDispatcher(innerDispatcher);
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         await pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
         var version = pluginList.Current.Confirmed!.MembershipVersion;
 
@@ -666,14 +661,14 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_ReentrantUiThreadChangedDuringNotification_DrainsIterativelyWithoutRevisionRegression()
     {
-        var discovery = new SequencedPluginListGameLoadOrders(
-            PluginListGameLoadOrdersStub.Discovered(["Alpha.esp"]),
-            PluginListGameLoadOrdersStub.LocalAccessFailure("same-source failure"));
+        var discovery = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Alpha.esp"),
+            ScriptedDiscovery.Fails("same-source failure"));
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var viewModel = new MainWindowViewModel(dispatcher);
         using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
-        var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
         var timeline = new List<string>();
         var reentered = false;
@@ -734,16 +729,17 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Dispose_CalledDuringMembershipProjection_PreventsActivityAndMessageWritesAndExitsLoop()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var viewModel = new MainWindowViewModel(dispatcher);
         var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
-        discovery.ReportProgress(1, 4);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
+        held.ReportProgress(1, 4);
         Assert.True(viewModel.IsProgressVisible);
         Assert.Equal("Scanning plugins... (1/4)", viewModel.ProgressStatus);
         Assert.Equal(25, viewModel.ProgressValue);
@@ -765,7 +761,7 @@ public sealed class PluginListPresentationAdapterTests
                 true));
         };
 
-        discovery.Complete("Alpha.esp");
+        held.Complete("Alpha.esp");
         await refresh;
 
         Assert.True(disposedDuringMembership);
@@ -786,7 +782,8 @@ public sealed class PluginListPresentationAdapterTests
     [Fact]
     public async Task Projection_WhenActivityProjectionThrows_DoesNotCommitRevisionsAndAllowsSubsequentDrain()
     {
-        var discovery = new ControlledPluginListGameLoadOrders();
+        var held = ScriptedDiscovery.Held();
+        var discovery = ScriptedGameLoadOrders.Sequenced(held);
         using var pluginList = new PluginList(discovery);
         var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
         var viewModel = new MainWindowViewModel(dispatcher);
@@ -794,13 +791,13 @@ public sealed class PluginListPresentationAdapterTests
         Assert.True(dispatcher.RunNext());
 
         var refresh = pluginList.RefreshAsync(
-            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory()),
             TestContext.Current.CancellationToken);
-        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         Assert.True(dispatcher.RunNext());
         Assert.True(viewModel.IsProgressVisible);
 
-        discovery.Complete("Alpha.esp");
+        held.Complete("Alpha.esp");
         await refresh;
         Assert.Equal(1, dispatcher.PendingCount);
 
@@ -832,106 +829,9 @@ public sealed class PluginListPresentationAdapterTests
         Assert.Equal(["Loaded 1 non-base game plugins"], viewModel.InformationMessages);
     }
 
-    private sealed class SequencedPluginListGameLoadOrders(params AvailablePluginsDiscoveryResult[] results)
-        : PluginListGameLoadOrdersStub
+    private static string CreateGameDirectory()
     {
-        private readonly Queue<AvailablePluginsDiscoveryResult> _results = new(results);
-
-        public string GameDirectory { get; } =
-            Path.Combine(Path.GetTempPath(), $"plugin-list-presentation-{Guid.NewGuid():N}");
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(_results.Dequeue());
-        }
-    }
-
-    private sealed class ControlledPluginListGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        private IProgress<GameLoadOrderDiscoveryProgress>? _progress;
-        private readonly TaskCompletionSource<AvailablePluginsDiscoveryResult> _result =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public string GameDirectory { get; } =
-            Path.Combine(Path.GetTempPath(), $"controlled-plugin-list-presentation-{Guid.NewGuid():N}");
-
-        public TaskCompletionSource<bool> Started { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            _progress = progress;
-            Started.SetResult(true);
-            return _result.Task.WaitAsync(cancellationToken);
-        }
-
-        public void ReportProgress(int scannedCount, int totalCount)
-        {
-            _progress?.Report(new GameLoadOrderDiscoveryProgress(scannedCount, totalCount));
-        }
-
-        public void Complete(params string[] pluginNames)
-        {
-            _result.SetResult(Discovered(pluginNames));
-        }
-
-        public void Fault(Exception exception)
-        {
-            _result.SetException(exception);
-        }
-    }
-
-    private sealed class OvertakingPluginListGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        private readonly TaskCompletionSource<AvailablePluginsDiscoveryResult> _olderResult =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _callCount;
-        private IProgress<GameLoadOrderDiscoveryProgress>? _olderProgress;
-
-        public string GameDirectory { get; } =
-            Path.Combine(Path.GetTempPath(), $"overtaking-plugin-list-presentation-{Guid.NewGuid():N}");
-
-        public TaskCompletionSource<bool> OlderStarted { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Increment(ref _callCount) == 1)
-            {
-                _olderProgress = progress;
-                OlderStarted.SetResult(true);
-                // Ignore retirement deliberately so the test can release an obsolete result after the newer terminal state.
-                return _olderResult.Task;
-            }
-
-            return Task.FromResult(Discovered(["Newer.esp"]));
-        }
-
-        public void ReportOlderProgress(int scannedCount, int totalCount)
-        {
-            _olderProgress?.Report(new GameLoadOrderDiscoveryProgress(scannedCount, totalCount));
-        }
-
-        public void CompleteOlder(params string[] pluginNames)
-        {
-            _olderResult.SetResult(Discovered(pluginNames));
-        }
+        return Path.Combine(Path.GetTempPath(), $"plugin-list-presentation-{Guid.NewGuid():N}");
     }
 
     private sealed class FaultingThreadDispatcher(RecordingThreadDispatcher inner) : IThreadDispatcher

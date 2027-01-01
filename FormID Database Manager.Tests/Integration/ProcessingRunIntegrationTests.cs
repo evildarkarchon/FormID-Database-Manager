@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Fakes;
@@ -136,7 +135,7 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             dispatcher,
             new Mock<IFileDialogService>(MockBehavior.Strict).Object,
             new GameInstallations(new InMemoryGameInstallationProbe()),
-            new PluginList(new NoDiscoveryGameLoadOrders()),
+            new PluginList(ScriptedGameLoadOrders.Unexpected()),
             CreateTextFileRunExecutor(),
             defaultDatabaseRoot);
         await sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
@@ -238,22 +237,6 @@ public sealed class ProcessingRunIntegrationTests : IDisposable
             new UnexpectedPluginIngestion(),
             new FormIdTextIngestion(),
             new FormIdRecordStoreSessionOpener());
-    }
-
-    /// <summary>
-    ///     Game Load Orders for a run that must never discover Plugins; discovery fails the test loudly.
-    /// </summary>
-    private sealed class NoDiscoveryGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        /// <inheritdoc />
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            throw new InvalidOperationException("This run declares no installed directory, so nothing may discover.");
-        }
     }
 
     /// <summary>

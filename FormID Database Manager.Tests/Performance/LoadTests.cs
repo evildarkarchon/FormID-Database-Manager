@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
 using FormID_Database_Manager.Tests.Helpers;
@@ -225,14 +224,15 @@ public class LoadTests : IDisposable
         const int iterations = 5;
         const int pluginsPerIteration = 20;
         var memoryReadings = new List<long>();
-        var membershipSnapshots = Enumerable.Range(1, iterations)
-            .Select(iteration => (IReadOnlyList<string>)Enumerable.Range(0, iteration * pluginsPerIteration)
-                .Select(static pluginIndex => $"Plugin_{pluginIndex:D4}.esp")
-                .ToArray())
+        var discoverySteps = Enumerable.Range(1, iterations)
+            .Select(iteration => ScriptedDiscovery.Completes(
+                Enumerable.Range(0, iteration * pluginsPerIteration)
+                    .Select(static pluginIndex => $"Plugin_{pluginIndex:D4}.esp")
+                    .ToArray()))
             .ToArray();
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
-        using var pluginList = new PluginList(new SequencedPluginListGameLoadOrders(membershipSnapshots));
+        using var pluginList = new PluginList(ScriptedGameLoadOrders.Sequenced(discoverySteps));
         pluginList.SetAdvancedMode(AdvancedMode.On);
         using var presentationAdapter = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
@@ -297,7 +297,8 @@ public class LoadTests : IDisposable
             .ToArray();
         var dispatcher = new SynchronousThreadDispatcher();
         var viewModel = new MainWindowViewModel(dispatcher);
-        using var pluginList = new PluginList(new SequencedPluginListGameLoadOrders([pluginNames]));
+        using var pluginList = new PluginList(
+            ScriptedGameLoadOrders.Sequenced(ScriptedDiscovery.Completes(pluginNames)));
         pluginList.SetAdvancedMode(AdvancedMode.On);
         using var presentationAdapter = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
 
@@ -389,50 +390,4 @@ public class LoadTests : IDisposable
                 recordCount);
         });
     }
-
-    /// <summary>
-    ///     Supplies a deterministic sequence of immutable discovery results to retained Plugin List load coverage.
-    /// </summary>
-    private sealed class SequencedPluginListGameLoadOrders : PluginListGameLoadOrdersStub
-    {
-        private readonly IReadOnlyList<IReadOnlyList<string>> _membershipSnapshots;
-        private int _nextSnapshotIndex = -1;
-
-        /// <summary>
-        ///     Creates a discovery adapter that returns each ordered membership snapshot once.
-        /// </summary>
-        /// <param name="membershipSnapshots">The ordered discovery results returned by successive requests.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="membershipSnapshots" /> is null.</exception>
-        public SequencedPluginListGameLoadOrders(IReadOnlyList<IReadOnlyList<string>> membershipSnapshots)
-        {
-            _membershipSnapshots = membershipSnapshots ?? throw new ArgumentNullException(nameof(membershipSnapshots));
-        }
-
-        /// <summary>
-        ///     Returns the next configured Plugin membership after observing caller cancellation.
-        /// </summary>
-        /// <param name="gameRelease">The GameRelease requested by the Plugin List.</param>
-        /// <param name="canonicalDataDirectory">The canonical Data directory requested by the Plugin List.</param>
-        /// <param name="progress">The optional discovery progress sink; no incremental progress is reported.</param>
-        /// <param name="cancellationToken">Cancels the discovery request.</param>
-        /// <returns>The next completed immutable discovery result.</returns>
-        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken" /> is cancelled.</exception>
-        /// <exception cref="InvalidOperationException">No configured discovery result remains.</exception>
-        public override Task<AvailablePluginsDiscoveryResult> DiscoverAvailablePluginsAsync(
-            GameRelease gameRelease,
-            string canonicalDataDirectory,
-            IProgress<GameLoadOrderDiscoveryProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var snapshotIndex = Interlocked.Increment(ref _nextSnapshotIndex);
-            if (snapshotIndex >= _membershipSnapshots.Count)
-            {
-                throw new InvalidOperationException("No configured Plugin List discovery result remains.");
-            }
-
-            return Task.FromResult(Discovered(_membershipSnapshots[snapshotIndex]));
-        }
-    }
-
 }
