@@ -707,7 +707,7 @@ public sealed class PluginListTests
     [Fact]
     public async Task ConfirmationFor_RefreshingStateWithoutConfirmation_IsLoading()
     {
-        var held = ScriptedDiscovery.Held("User.esp");
+        var held = ScriptedDiscovery.Held();
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(held));
         var source = PluginListSource.Create(GameRelease.SkyrimSE, CreateGameDirectory());
 
@@ -716,7 +716,7 @@ public sealed class PluginListTests
         Assert.IsType<PluginListRefreshingState>(sut.Current);
         Assert.IsType<ConfirmedPluginListLoading>(sut.Current.ConfirmationFor(source));
 
-        held.Release();
+        held.Complete("User.esp");
         await refresh;
     }
 
@@ -750,7 +750,7 @@ public sealed class PluginListTests
     [Fact]
     public async Task ConfirmationFor_RefreshingStateWithRetainedConfirmation_IsAvailable()
     {
-        var held = ScriptedDiscovery.Held("User.esp");
+        var held = ScriptedDiscovery.Held();
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(
             ScriptedDiscovery.Completes("User.esp"),
             held));
@@ -764,7 +764,7 @@ public sealed class PluginListTests
         var available = Assert.IsType<ConfirmedPluginListAvailable>(sut.Current.ConfirmationFor(source));
         Assert.Same(retained, available.Confirmed);
 
-        held.Release();
+        held.Complete("User.esp");
         await refresh;
     }
 

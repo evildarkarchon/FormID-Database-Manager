@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using FormID_Database_Manager.Services;
 using Mutagen.Bethesda;
 
@@ -8,10 +9,12 @@ namespace FormID_Database_Manager.TestUtilities.Fakes;
 ///     the Plugin List may construct its states (ADR-0009).
 /// </summary>
 /// <remarks>
-///     Each discovery consumes the next scripted step: completes, held, fails, cancels or faults (see
-///     <see cref="ScriptedDiscovery" />). A <see cref="Fixed" /> script repeats one completed result for every discovery.
-///     Selected-Plugin preparation is rejected, as in every Plugin List stub. Shared in <c>TestUtilities</c> via Core's
-///     test-only <c>InternalsVisibleTo</c> allowlist (ADR-0017) so both Core and desktop shell test suites reuse it.
+///     Each discovery consumes the next scripted step: completes, reports progress then completes, held (cooperative
+///     or non-cooperative), fails, cancels, or faults (see <see cref="ScriptedDiscovery" />). A <see cref="Fixed" />
+///     script repeats one completed result for every discovery, while <see cref="Unexpected" /> faults any discovery
+///     that must not occur. Selected-Plugin preparation is rejected, as in every Plugin List stub. Shared in
+///     <c>TestUtilities</c> via Core's test-only <c>InternalsVisibleTo</c> allowlist (ADR-0017) so both Core and
+///     desktop shell test suites reuse it.
 /// </remarks>
 internal sealed class ScriptedGameLoadOrders : PluginListGameLoadOrdersStub
 {
@@ -72,6 +75,18 @@ internal sealed class ScriptedGameLoadOrders : PluginListGameLoadOrdersStub
     }
 
     /// <summary>
+    ///     Creates a fake for tests where Game Load Order discovery must never occur.
+    /// </summary>
+    /// <returns>
+    ///     A fake whose every discovery faults with <see cref="InvalidOperationException" /> stating that Game Load
+    ///     Order discovery was not expected.
+    /// </returns>
+    public static ScriptedGameLoadOrders Unexpected()
+    {
+        return new ScriptedGameLoadOrders([], new UnexpectedDiscovery());
+    }
+
+    /// <summary>
     ///     Runs the next scripted step for one Plugin List discovery.
     /// </summary>
     /// <inheritdoc />
@@ -95,7 +110,20 @@ internal sealed class ScriptedGameLoadOrders : PluginListGameLoadOrdersStub
         return step is null
             ? Task.FromException<AvailablePluginsDiscoveryResult>(new InvalidOperationException(
                 "The scripted Game Load Orders ran out of discovery steps."))
-            : step.Discover(cancellationToken);
+            : step.Discover(gameRelease, canonicalDataDirectory, progress, cancellationToken);
+    }
+
+    private sealed class UnexpectedDiscovery : ScriptedDiscovery
+    {
+        internal override Task<AvailablePluginsDiscoveryResult> Discover(
+            GameRelease gameRelease,
+            string canonicalDataDirectory,
+            IProgress<GameLoadOrderDiscoveryProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromException<AvailablePluginsDiscoveryResult>(
+                new InvalidOperationException("Game Load Order discovery was not expected."));
+        }
     }
 }
 
@@ -104,6 +132,8 @@ internal sealed class ScriptedGameLoadOrders : PluginListGameLoadOrdersStub
 /// </summary>
 internal abstract class ScriptedDiscovery
 {
+    internal const string DefaultFailureMessage = "The scripted Game Load Order could not be read.";
+
     /// <summary>
     ///     Creates a step that completes with the given ordered Plugin set.
     /// </summary>
@@ -116,15 +146,22 @@ internal abstract class ScriptedDiscovery
     }
 
     /// <summary>
-    ///     Creates a step whose discovery stays in flight until the test releases it, keeping the Plugin List loading
-    ///     (no Confirmed Plugin List yet) or refreshing (same-source Confirmed Plugin List retained).
+    ///     Creates a single-use cooperative held step whose discovery stays in flight until resolved or cancelled.
     /// </summary>
-    /// <param name="pluginNames">The ordered Plugin names discovery completes with once released.</param>
-    /// <returns>A single-use held step; keep the reference to call <see cref="HeldDiscovery.Release" />.</returns>
-    public static HeldDiscovery Held(params string[] pluginNames)
+    /// <returns>A single-use cooperative held step.</returns>
+    public static HeldDiscovery Held()
     {
-        ArgumentNullException.ThrowIfNull(pluginNames);
-        return new HeldDiscovery(PluginListGameLoadOrdersStub.Discovered(pluginNames));
+        return new HeldDiscovery(ignoreCancellation: false);
+    }
+
+    /// <summary>
+    ///     Creates an opt-in single-use non-cooperative held step that deliberately ignores discovery token
+    ///     cancellation until the test resolves it explicitly.
+    /// </summary>
+    /// <returns>A single-use non-cooperative held step.</returns>
+    public static HeldDiscovery HeldIgnoringCancellation()
+    {
+        return new HeldDiscovery(ignoreCancellation: true);
     }
 
     /// <summary>
@@ -132,7 +169,7 @@ internal abstract class ScriptedDiscovery
     /// </summary>
     /// <param name="errorMessage">The UI-neutral failure detail discovery returns.</param>
     /// <returns>A reusable failing step.</returns>
-    public static ScriptedDiscovery Fails(string errorMessage = "The scripted Game Load Order could not be read.")
+    public static ScriptedDiscovery Fails(string errorMessage = DefaultFailureMessage)
     {
         return new ResultDiscovery(PluginListGameLoadOrdersStub.LocalAccessFailure(errorMessage));
     }
@@ -162,15 +199,49 @@ internal abstract class ScriptedDiscovery
     }
 
     /// <summary>
+    ///     Creates a step that yields asynchronously, emits each configured raw discovery progress update inside
+    ///     <see cref="IGameLoadOrders.DiscoverAvailablePluginsAsync" />, and then completes with the supplied Plugin
+    ///     set.
+    /// </summary>
+    /// <param name="updates">The ordered raw progress counts to emit before completion.</param>
+    /// <param name="pluginNames">The ordered Plugin names discovery returns after reporting progress.</param>
+    /// <returns>A reusable progress-reporting discovery step.</returns>
+    /// <exception cref="ArgumentNullException">
+    ///     <paramref name="updates" /> or <paramref name="pluginNames" /> is null.
+    /// </exception>
+    public static ScriptedDiscovery ReportsProgressThenCompletes(
+        IReadOnlyList<(int Scanned, int Total)> updates,
+        params string[] pluginNames)
+    {
+        ArgumentNullException.ThrowIfNull(updates);
+        ArgumentNullException.ThrowIfNull(pluginNames);
+        var copiedUpdates = updates
+            .Select(static update => new GameLoadOrderDiscoveryProgress(update.Scanned, update.Total))
+            .ToImmutableArray();
+        return new ProgressReportingDiscovery(copiedUpdates, PluginListGameLoadOrdersStub.Discovered(pluginNames));
+    }
+
+    /// <summary>
     ///     Runs this step for one discovery.
     /// </summary>
+    /// <param name="gameRelease">The Supported GameRelease passed to discovery.</param>
+    /// <param name="canonicalDataDirectory">The canonical Data directory passed to discovery.</param>
+    /// <param name="progress">The optional raw progress observer passed to discovery.</param>
     /// <param name="cancellationToken">The Plugin List's linked caller and retirement token.</param>
     /// <returns>The discovery task the Plugin List awaits.</returns>
-    internal abstract Task<AvailablePluginsDiscoveryResult> Discover(CancellationToken cancellationToken);
+    internal abstract Task<AvailablePluginsDiscoveryResult> Discover(
+        GameRelease gameRelease,
+        string canonicalDataDirectory,
+        IProgress<GameLoadOrderDiscoveryProgress>? progress,
+        CancellationToken cancellationToken);
 
     private sealed class ResultDiscovery(AvailablePluginsDiscoveryResult result) : ScriptedDiscovery
     {
-        internal override Task<AvailablePluginsDiscoveryResult> Discover(CancellationToken cancellationToken)
+        internal override Task<AvailablePluginsDiscoveryResult> Discover(
+            GameRelease gameRelease,
+            string canonicalDataDirectory,
+            IProgress<GameLoadOrderDiscoveryProgress>? progress,
+            CancellationToken cancellationToken)
         {
             // Cooperative like the production adapter: an already-cancelled discovery never returns a result.
             return cancellationToken.IsCancellationRequested
@@ -181,7 +252,11 @@ internal abstract class ScriptedDiscovery
 
     private sealed class CancellingDiscovery : ScriptedDiscovery
     {
-        internal override async Task<AvailablePluginsDiscoveryResult> Discover(CancellationToken cancellationToken)
+        internal override async Task<AvailablePluginsDiscoveryResult> Discover(
+            GameRelease gameRelease,
+            string canonicalDataDirectory,
+            IProgress<GameLoadOrderDiscoveryProgress>? progress,
+            CancellationToken cancellationToken)
         {
             // The infinite delay ends only by throwing OperationCanceledException for this token, which is what a
             // cooperative production discovery raises when its caller cancels.
@@ -192,66 +267,204 @@ internal abstract class ScriptedDiscovery
 
     private sealed class FaultingDiscovery(Exception exception) : ScriptedDiscovery
     {
-        internal override Task<AvailablePluginsDiscoveryResult> Discover(CancellationToken cancellationToken)
+        internal override Task<AvailablePluginsDiscoveryResult> Discover(
+            GameRelease gameRelease,
+            string canonicalDataDirectory,
+            IProgress<GameLoadOrderDiscoveryProgress>? progress,
+            CancellationToken cancellationToken)
         {
             return Task.FromException<AvailablePluginsDiscoveryResult>(exception);
+        }
+    }
+
+    private sealed class ProgressReportingDiscovery(
+        ImmutableArray<GameLoadOrderDiscoveryProgress> updates,
+        AvailablePluginsDiscoveryResult result) : ScriptedDiscovery
+    {
+        internal override async Task<AvailablePluginsDiscoveryResult> Discover(
+            GameRelease gameRelease,
+            string canonicalDataDirectory,
+            IProgress<GameLoadOrderDiscoveryProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            // Yield asynchronously before emitting progress so observer exceptions fault the returned discovery task
+            // asynchronously, matching production off-thread discovery.
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (var update in updates)
+            {
+                progress?.Report(update);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return result;
         }
     }
 }
 
 /// <summary>
-///     A single-use scripted discovery that stays in flight until <see cref="Release" /> is called or its discovery
-///     token is cancelled.
+///     A single-use scripted discovery that stays in flight until explicitly resolved or cancelled.
 /// </summary>
 internal sealed class HeldDiscovery : ScriptedDiscovery
 {
-    private readonly AvailablePluginsDiscoveryResult _result;
+    private readonly bool _ignoreCancellation;
 
-    // Continuations run asynchronously so Release never runs Plugin List publication inline on the test's thread.
+    // Continuations run asynchronously so resolving never runs Plugin List publication inline on the test's thread.
     private readonly TaskCompletionSource<AvailablePluginsDiscoveryResult> _completion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private int _started;
+    // Continuations run asynchronously so tests awaiting Started never run inline inside DiscoverAvailablePluginsAsync.
+    private readonly TaskCompletionSource _started =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private StartedInvocation? _invocation;
 
     /// <summary>
-    ///     Creates a held step that completes with the given result once released.
+    ///     Creates a held discovery step with cooperative or non-cooperative cancellation handling.
     /// </summary>
-    /// <param name="result">The discovery result published on release.</param>
-    internal HeldDiscovery(AvailablePluginsDiscoveryResult result)
+    /// <param name="ignoreCancellation">
+    ///     <see langword="true" /> to leave the discovery in flight when its cancellation token fires;
+    ///     <see langword="false" /> to cancel automatically via <c>TrySetCanceled</c>.
+    /// </param>
+    internal HeldDiscovery(bool ignoreCancellation)
     {
-        _result = result;
+        _ignoreCancellation = ignoreCancellation;
     }
 
     /// <summary>
-    ///     Completes the held discovery with its scripted Plugin set, so the Plugin List leaves loading or refreshing.
+    ///     Gets a task that completes asynchronously once <see cref="IGameLoadOrders.DiscoverAvailablePluginsAsync" />
+    ///     starts this step and captures its call arguments.
     /// </summary>
-    /// <remarks>
-    ///     Releasing a discovery that a newer refresh already retired does nothing; the Plugin List ignores it anyway.
-    ///     Releasing before the Plugin List starts the discovery makes that discovery complete immediately.
-    /// </remarks>
-    public void Release()
+    public Task Started => _started.Task;
+
+    /// <summary>
+    ///     Gets the GameRelease captured when this discovery started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The held discovery has not started yet.</exception>
+    public GameRelease GameRelease => RequireStarted().GameRelease;
+
+    /// <summary>
+    ///     Gets the canonical Data directory captured when this discovery started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The held discovery has not started yet.</exception>
+    public string CanonicalDataDirectory => RequireStarted().CanonicalDataDirectory;
+
+    /// <summary>
+    ///     Gets the progress observer captured when this discovery started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The held discovery has not started yet.</exception>
+    public IProgress<GameLoadOrderDiscoveryProgress>? Progress => RequireStarted().Progress;
+
+    /// <summary>
+    ///     Gets the discovery cancellation token captured when this discovery started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The held discovery has not started yet.</exception>
+    public CancellationToken CancellationToken => RequireStarted().CancellationToken;
+
+    /// <summary>
+    ///     Forwards one raw discovery progress update to the captured progress observer.
+    /// </summary>
+    /// <param name="scannedCount">The number of ordered listings scanned so far.</param>
+    /// <param name="totalCount">The total number of ordered listings.</param>
+    /// <exception cref="InvalidOperationException">The held discovery has not started yet.</exception>
+    public void ReportProgress(int scannedCount, int totalCount)
     {
-        _completion.TrySetResult(_result);
+        RequireStarted().Progress?.Report(new GameLoadOrderDiscoveryProgress(scannedCount, totalCount));
+    }
+
+    /// <summary>
+    ///     Completes the held discovery with the given ordered Plugin set.
+    /// </summary>
+    /// <param name="pluginNames">The ordered Plugin names discovery completes with.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="pluginNames" /> is null.</exception>
+    /// <exception cref="InvalidOperationException">The held discovery has already been resolved or cancelled.</exception>
+    public void Complete(params string[] pluginNames)
+    {
+        _completion.SetResult(PluginListGameLoadOrdersStub.Discovered(pluginNames));
+    }
+
+    /// <summary>
+    ///     Completes the held discovery with an expected local-access failure.
+    /// </summary>
+    /// <param name="errorMessage">The UI-neutral failure detail discovery returns.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="errorMessage" /> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="errorMessage" /> is empty or whitespace.</exception>
+    /// <exception cref="InvalidOperationException">The held discovery has already been resolved or cancelled.</exception>
+    public void Fail(string errorMessage = DefaultFailureMessage)
+    {
+        _completion.SetResult(PluginListGameLoadOrdersStub.LocalAccessFailure(errorMessage));
+    }
+
+    /// <summary>
+    ///     Cancels the held discovery using the cancellation token captured when discovery started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    ///     The held discovery has not started yet, or has already been resolved or cancelled.
+    /// </exception>
+    public void Cancel()
+    {
+        _completion.SetCanceled(RequireStarted().CancellationToken);
+    }
+
+    /// <summary>
+    ///     Faults the held discovery with the given exception.
+    /// </summary>
+    /// <param name="exception">The unexpected failure to surface from discovery.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="exception" /> is null.</exception>
+    /// <exception cref="InvalidOperationException">The held discovery has already been resolved or cancelled.</exception>
+    public void Fault(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        _completion.SetException(exception);
     }
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The same held step is scripted for more than one discovery.</exception>
-    internal override Task<AvailablePluginsDiscoveryResult> Discover(CancellationToken cancellationToken)
+    internal override Task<AvailablePluginsDiscoveryResult> Discover(
+        GameRelease gameRelease,
+        string canonicalDataDirectory,
+        IProgress<GameLoadOrderDiscoveryProgress>? progress,
+        CancellationToken cancellationToken)
     {
-        if (Interlocked.Exchange(ref _started, 1) != 0)
+        var invocation = new StartedInvocation(
+            gameRelease,
+            canonicalDataDirectory,
+            progress,
+            cancellationToken);
+        if (Interlocked.CompareExchange(ref _invocation, invocation, null) is not null)
         {
             throw new InvalidOperationException("A held discovery step can serve only one discovery.");
         }
 
-        // Cooperative like the production adapter: a superseding refresh, disposal, or caller cancellation ends the
-        // held discovery, so a test never has to release a discovery the Plugin List has already retired.
-        var registration = cancellationToken.Register(
-            () => _completion.TrySetCanceled(cancellationToken));
-        _ = _completion.Task.ContinueWith(
-            _ => registration.Dispose(),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        if (!_ignoreCancellation)
+        {
+            // Cooperative like the production adapter: a superseding refresh, disposal, or caller cancellation ends the
+            // held discovery via TrySetCanceled so cancellation racing with resolution never throws in callbacks.
+            var registration = cancellationToken.Register(
+                () => _completion.TrySetCanceled(cancellationToken));
+            _ = _completion.Task.ContinueWith(
+                _ => registration.Dispose(),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        // Signal Started after capturing invocation and wiring cooperative cancellation so awaiting Started guarantees
+        // callers observe the fully initialized step.
+        _started.TrySetResult();
         return _completion.Task;
     }
+
+    private StartedInvocation RequireStarted()
+    {
+        return Volatile.Read(ref _invocation)
+               ?? throw new InvalidOperationException("The held discovery has not been started yet.");
+    }
+
+    private sealed record StartedInvocation(
+        GameRelease GameRelease,
+        string CanonicalDataDirectory,
+        IProgress<GameLoadOrderDiscoveryProgress>? Progress,
+        CancellationToken CancellationToken);
 }
