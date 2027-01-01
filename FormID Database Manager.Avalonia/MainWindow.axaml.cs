@@ -188,7 +188,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (string.Equals(selectedDirectory, GetProjectedDetectedDirectory(), StringComparison.Ordinal))
+        if (string.Equals(selectedDirectory, ViewModel.SelectedDetectedDirectory, StringComparison.Ordinal))
         {
             return;
         }
@@ -205,11 +205,12 @@ public partial class MainWindow : Window, IDisposable
         {
             if (!_disposed)
             {
-                var projectedDirectory = GetProjectedDetectedDirectory();
+                var projectedDirectory = ViewModel.SelectedDetectedDirectory;
                 if (!Equals(comboBox.SelectedItem, projectedDirectory))
                 {
-                    // SetCurrentValue preserves the Mode=OneWay binding while restoring the projected selection or
-                    // clearing back to null (placeholder) when GameDirectory is a custom browsed path.
+                    // SetCurrentValue preserves the Mode=OneWay binding while restoring the projected
+                    // SelectedDetectedDirectory or clearing back to null (placeholder) when GameDirectory is a custom
+                    // browsed path outside DetectedDirectories.
                     _isSyncingDirectoryComboBox = true;
                     try
                     {
@@ -383,12 +384,5 @@ public partial class MainWindow : Window, IDisposable
         {
             _userWorkflow.ReportUnexpectedError(ex);
         }
-    }
-
-    private string? GetProjectedDetectedDirectory()
-    {
-        return ViewModel.DetectedDirectories.Contains(ViewModel.GameDirectory, StringComparer.Ordinal)
-            ? ViewModel.GameDirectory
-            : null;
     }
 }

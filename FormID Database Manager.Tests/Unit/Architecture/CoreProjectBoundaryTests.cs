@@ -217,6 +217,7 @@ public class CoreProjectBoundaryTests
     [Theory]
     [InlineData(nameof(MainWindowViewModel.SelectedGame))]
     [InlineData(nameof(MainWindowViewModel.GameDirectory))]
+    [InlineData(nameof(MainWindowViewModel.SelectedDetectedDirectory))]
     [InlineData(nameof(MainWindowViewModel.AdvancedMode))]
     [InlineData(nameof(MainWindowViewModel.DetectedDirectories))]
     [InlineData(nameof(MainWindowViewModel.FilteredPlugins))]

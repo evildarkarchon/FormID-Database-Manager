@@ -182,9 +182,12 @@ from WinUI-specific phrasing to a framework-neutral desktop shell contract:
 > by reflection.
 
 > *Note (2027-01-01):* `MainWindowViewModel`'s writable shell seam is pinned by reflection in
-> `CoreProjectBoundaryTests` (#183): `DryRun`, `PluginFilter`, and `UpdateMode` are its exact closed set of
+> `CoreProjectBoundaryTests` (#183, #184): `DryRun`, `PluginFilter`, and `UpdateMode` are its exact closed set of
 > public-settable properties; `DatabasePath` and `FormIdListPath` are narrowed to `public get` / `internal set`
 > (matching `PluginListItem` so desktop shells can only bind them one-way while `UserWorkflow`,
-> `ViewModelProcessingRunControlSink`, and test assemblies continue writing them through `InternalsVisibleTo`); and
-> the zero-caller public flags `IsGameSelected` and `HasMultipleDirectories` (together with the unreachable
-> `_detectedDirectories.CollectionChanged` listener and projection-guard field) are retired.
+> `ViewModelProcessingRunControlSink`, and test assemblies continue writing them through `InternalsVisibleTo`);
+> consumer-read-only `SelectedDetectedDirectory` (`private set`, pinned alongside the other projected properties) is
+> derived atomically inside `MainWindowViewModel` via exact ordinal membership in `DetectedDirectories` so desktop
+> shells bind detected-directory dropdowns directly without code-behind matching; and the zero-caller public flags
+> `IsGameSelected` and `HasMultipleDirectories` (together with the unreachable `_detectedDirectories.CollectionChanged`
+> listener and projection-guard field) are retired.

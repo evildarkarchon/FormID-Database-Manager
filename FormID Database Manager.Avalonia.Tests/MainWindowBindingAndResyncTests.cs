@@ -15,6 +15,7 @@ public sealed class MainWindowBindingAndResyncTests
 {
     private const string SkyrimRootA = @"C:\Games\Skyrim Special Edition";
     private const string SkyrimRootB = @"D:\Games\Skyrim Special Edition";
+    private const string SkyrimRootC = @"E:\Games\Skyrim Special Edition";
 
     [Fact]
     public void OneWayBindings_ProgrammaticProjections_UpdateControlsWithoutEchoingBackToWorkflow()
@@ -44,6 +45,7 @@ public sealed class MainWindowBindingAndResyncTests
 
         Assert.Equal(GameRelease.SkyrimSE, gameComboBox.SelectedItem);
         Assert.Equal(SkyrimRootA, gameDirectoryTextBox.Text);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
         Assert.True(advancedModeCheckBox.IsChecked);
         Assert.Equal(@"C:\Databases\FormIDs.db", databasePathTextBox.Text);
@@ -58,6 +60,7 @@ public sealed class MainWindowBindingAndResyncTests
         harness.FlushUi();
 
         Assert.Equal(GameRelease.Fallout4, gameComboBox.SelectedItem);
+        Assert.Equal(@"C:\Games\Fallout 4", harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(@"C:\Games\Fallout 4", directoryComboBox.SelectedItem);
         Assert.False(advancedModeCheckBox.IsChecked);
         Assert.Empty(probe.InstalledDirectoryLookups);
@@ -125,7 +128,7 @@ public sealed class MainWindowBindingAndResyncTests
             TestContext.Current.CancellationToken);
 
         // Project a detected directory list that includes an invalid entry alongside the active directory.
-        // GameDirectory transitions from "" -> SkyrimRootA so the OneWay binding selects SkyrimRootA.
+        // SelectedDetectedDirectory transitions from null -> SkyrimRootA so the OneWay binding selects SkyrimRootA.
         harness.ViewModel.ApplyGameContextProjection(
             GameRelease.SkyrimSE,
             SkyrimRootA,
@@ -134,6 +137,7 @@ public sealed class MainWindowBindingAndResyncTests
         harness.FlushUi();
 
         var directoryComboBox = harness.GetRequiredControl<ComboBox>("DirectoryComboBox");
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
 
         directoryComboBox.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, invalidDirectory);
@@ -142,6 +146,7 @@ public sealed class MainWindowBindingAndResyncTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(SkyrimRootA, harness.ViewModel.GameDirectory);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
 
         // Verify SetCurrentValue kept the Mode=OneWay binding live for subsequent projections.
@@ -152,6 +157,7 @@ public sealed class MainWindowBindingAndResyncTests
             AdvancedMode.Off);
         harness.FlushUi();
 
+        Assert.Equal(SkyrimRootB, harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(SkyrimRootB, directoryComboBox.SelectedItem);
     }
 
@@ -181,6 +187,7 @@ public sealed class MainWindowBindingAndResyncTests
             TestContext.Current.CancellationToken);
 
         var directoryComboBox = harness.GetRequiredControl<ComboBox>("DirectoryComboBox");
+        Assert.Null(harness.ViewModel.SelectedDetectedDirectory);
         Assert.Null(directoryComboBox.SelectedItem);
 
         // Project an invalid option alongside the detected roots while GameDirectory remains the custom browsed path.
@@ -198,6 +205,7 @@ public sealed class MainWindowBindingAndResyncTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(customBrowsedRoot, harness.ViewModel.GameDirectory);
+        Assert.Null(harness.ViewModel.SelectedDetectedDirectory);
         Assert.Null(directoryComboBox.SelectedItem);
 
         // Verify the Mode=OneWay binding still updates DirectoryComboBox when a detected directory is later projected.
@@ -208,6 +216,7 @@ public sealed class MainWindowBindingAndResyncTests
             AdvancedMode.Off);
         harness.FlushUi();
 
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
         Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
     }
 
@@ -238,15 +247,82 @@ public sealed class MainWindowBindingAndResyncTests
             TestContext.Current.CancellationToken);
 
         var directoryComboBox = harness.GetRequiredControl<ComboBox>("DirectoryComboBox");
+        Assert.Null(harness.ViewModel.SelectedDetectedDirectory);
         Assert.Null(directoryComboBox.SelectedItem);
 
         // Selecting SkyrimRootB resolves to the same PluginListSource as SkyrimRootB\Data, so GameContext keeps
-        // ViewModel.GameDirectory at customDataDirectory and DirectoryComboBox snaps back to null.
+        // ViewModel.GameDirectory at customDataDirectory (SelectedDetectedDirectory stays null) and DirectoryComboBox
+        // snaps back to null.
         directoryComboBox.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, SkyrimRootB);
         harness.FlushUi();
 
         Assert.Equal(customDataDirectory, harness.ViewModel.GameDirectory);
+        Assert.Null(harness.ViewModel.SelectedDetectedDirectory);
         Assert.Null(directoryComboBox.SelectedItem);
+    }
+
+    [Fact]
+    public async Task DirectoryComboBox_WhenDetectedDirectoriesChangeWhileSelectionSurvives_KeepsSelectedItemSyncedWithoutEcho()
+    {
+        var probe = new InMemoryGameInstallationProbe()
+            .WithInstalledDirectories(GameRelease.SkyrimSE, SkyrimRootB);
+        var loadOrders = ScriptedGameLoadOrders.Fixed("Alpha.esp");
+
+        using var harness = new MainWindowTestHarness(probe: probe, loadOrders: loadOrders);
+        harness.Show();
+
+        // Arm GameContext with SkyrimSE -> SkyrimRootB so any accidental DirectoryComboBox echo of SkyrimRootA or null
+        // back to UserWorkflow would trigger a real GameContext transition and an extra load-order discovery.
+        await harness.UserWorkflow.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        await harness.WaitForAsync(
+            () => string.Equals(harness.ViewModel.GameDirectory, SkyrimRootB, StringComparison.Ordinal),
+            TestContext.Current.CancellationToken);
+
+        var expectedAuthoritativeSource = PluginListSource.Create(GameRelease.SkyrimSE, SkyrimRootB);
+        Assert.Equal([GameRelease.SkyrimSE], probe.InstalledDirectoryLookups);
+        Assert.Equal([expectedAuthoritativeSource], loadOrders.DiscoveredSources);
+
+        var directoryComboBox = harness.GetRequiredControl<ComboBox>("DirectoryComboBox");
+
+        harness.ViewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            SkyrimRootA,
+            [SkyrimRootA, SkyrimRootB],
+            AdvancedMode.Off);
+        harness.FlushUi();
+
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
+        Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
+
+        // Repopulate DetectedDirectories (removing SkyrimRootB and inserting SkyrimRootC ahead of SkyrimRootA) while
+        // the matched directory stays SkyrimRootA: the ItemsSource Reset must resync SelectedItem with zero echo.
+        harness.ViewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            SkyrimRootA,
+            [SkyrimRootC, SkyrimRootA],
+            AdvancedMode.Off);
+        harness.FlushUi();
+
+        Assert.Equal([SkyrimRootC, SkyrimRootA], harness.ViewModel.DetectedDirectories);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.GameDirectory);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
+        Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
+        Assert.Equal([GameRelease.SkyrimSE], probe.InstalledDirectoryLookups);
+        Assert.Equal([expectedAuthoritativeSource], loadOrders.DiscoveredSources);
+
+        // Repopulate again by removing the remaining sibling to confirm the Mode=OneWay binding stays live and silent.
+        harness.ViewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            SkyrimRootA,
+            [SkyrimRootA],
+            AdvancedMode.Off);
+        harness.FlushUi();
+
+        Assert.Equal([SkyrimRootA], harness.ViewModel.DetectedDirectories);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
+        Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
+        Assert.Equal([GameRelease.SkyrimSE], probe.InstalledDirectoryLookups);
+        Assert.Equal([expectedAuthoritativeSource], loadOrders.DiscoveredSources);
     }
 
     [Fact]

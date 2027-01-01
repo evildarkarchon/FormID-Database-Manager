@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -31,8 +32,14 @@ public class MainWindowViewModelTests
     public void ApplyGameContextProjection_ChangedDirectory_RaisesPropertyChanged()
     {
         // Arrange
-        var propertyName = string.Empty;
-        _viewModel.PropertyChanged += (_, args) => propertyName = args.PropertyName;
+        var notifiedProperties = new List<string>();
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
 
         // Act
         _viewModel.ApplyGameContextProjection(
@@ -42,7 +49,7 @@ public class MainWindowViewModelTests
             AdvancedMode.Off);
 
         // Assert
-        Assert.Equal(nameof(MainWindowViewModel.GameDirectory), propertyName);
+        Assert.Contains(nameof(MainWindowViewModel.GameDirectory), notifiedProperties);
         Assert.Equal(@"C:\Games\Skyrim", _viewModel.GameDirectory);
     }
 
@@ -111,6 +118,162 @@ public class MainWindowViewModelTests
         Assert.Null(_viewModel.SelectedGame);
     }
 
+    [Fact]
+    public void SelectedDetectedDirectory_IsNullByDefault()
+    {
+        // Assert
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> matches only a non-null,
+    ///     non-empty game directory appearing verbatim (<see cref="StringComparison.Ordinal" />) in
+    ///     <see cref="MainWindowViewModel.DetectedDirectories" /> and projects <see langword="null" /> for null, empty,
+    ///     custom, case-mismatched, and custom <c>Data</c> subdirectory paths.
+    /// </summary>
+    [Fact]
+    public void ApplyGameContextProjection_SelectedDetectedDirectory_MatchesExactOrdinalDirectoryOnly()
+    {
+        const string skyrimRootA = @"C:\Games\Skyrim Special Edition";
+        const string skyrimRootB = @"D:\Games\Skyrim Special Edition";
+        const string customDirectory = @"E:\Modded\Skyrim Custom";
+        const string caseVariantDirectory = @"c:\games\skyrim special edition";
+        var customDataDirectory = Path.Combine(skyrimRootA, "Data");
+
+        var notifiedProperties = new List<string>();
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
+
+        // Exact verbatim match in availableDirectories projects that entry and notifies.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            skyrimRootA,
+            [skyrimRootA, skyrimRootB],
+            AdvancedMode.Off);
+        Assert.Equal(skyrimRootA, _viewModel.SelectedDetectedDirectory);
+        Assert.Contains(nameof(MainWindowViewModel.SelectedDetectedDirectory), notifiedProperties);
+
+        // Null game directory projects null even when availableDirectories contains an empty entry.
+        notifiedProperties.Clear();
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            null,
+            [string.Empty, skyrimRootA],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+        Assert.Contains(nameof(MainWindowViewModel.SelectedDetectedDirectory), notifiedProperties);
+
+        // Empty game directory projects null even when availableDirectories contains an empty entry.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            string.Empty,
+            [string.Empty, skyrimRootA],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+
+        // Custom browsed path outside availableDirectories projects null.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            customDirectory,
+            [skyrimRootA, skyrimRootB],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+
+        // Case-mismatched path projects null (strict StringComparison.Ordinal).
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            caseVariantDirectory,
+            [skyrimRootA, skyrimRootB],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+
+        // Custom Data subdirectory of a detected root projects null.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            customDataDirectory,
+            [skyrimRootA, skyrimRootB],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+
+        // Matching another detected directory restores a non-null projection.
+        notifiedProperties.Clear();
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            skyrimRootB,
+            [skyrimRootA, skyrimRootB],
+            AdvancedMode.Off);
+        Assert.Equal(skyrimRootB, _viewModel.SelectedDetectedDirectory);
+        Assert.Contains(nameof(MainWindowViewModel.SelectedDetectedDirectory), notifiedProperties);
+    }
+
+    /// <summary>
+    ///     Verifies that inline Game Context projection writes <see cref="MainWindowViewModel.SelectedDetectedDirectory" />
+    ///     alongside the other projected scalar properties before mutating
+    ///     <see cref="MainWindowViewModel.DetectedDirectories" /> or raising any <c>PropertyChanged</c> notification.
+    /// </summary>
+    [Fact]
+    public void ApplyGameContextProjection_Inline_UpdatesSelectedDetectedDirectoryBeforeCollectionAndPropertyNotifications()
+    {
+        const string initialDirectory = @"C:\Games\Fallout4";
+        const string nextDirectory = @"D:\Games\Skyrim";
+        const string siblingDirectory = @"E:\Games\Skyrim";
+
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.Fallout4,
+            initialDirectory,
+            [initialDirectory],
+            AdvancedMode.Off);
+
+        var collectionSnapshots = new List<(GameRelease? Game, string Directory, string? SelectedDetected, bool Mode)>();
+        var propertySnapshots = new List<(GameRelease? Game, string Directory, string? SelectedDetected, string Directories, bool Mode)>();
+
+        ((INotifyCollectionChanged)_viewModel.DetectedDirectories).CollectionChanged += (_, _) =>
+        {
+            collectionSnapshots.Add((
+                _viewModel.SelectedGame,
+                _viewModel.GameDirectory,
+                _viewModel.SelectedDetectedDirectory,
+                _viewModel.AdvancedMode));
+        };
+
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(MainWindowViewModel.SelectedGame)
+                or nameof(MainWindowViewModel.GameDirectory)
+                or nameof(MainWindowViewModel.SelectedDetectedDirectory)
+                or nameof(MainWindowViewModel.AdvancedMode))
+            {
+                propertySnapshots.Add((
+                    _viewModel.SelectedGame,
+                    _viewModel.GameDirectory,
+                    _viewModel.SelectedDetectedDirectory,
+                    string.Join('|', _viewModel.DetectedDirectories),
+                    _viewModel.AdvancedMode));
+            }
+        };
+
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            nextDirectory,
+            [siblingDirectory, nextDirectory],
+            AdvancedMode.On);
+
+        Assert.NotEmpty(collectionSnapshots);
+        Assert.All(collectionSnapshots, snapshot => Assert.Equal(
+            (GameRelease.SkyrimSE, nextDirectory, nextDirectory, true),
+            snapshot));
+
+        Assert.Equal(4, propertySnapshots.Count);
+        Assert.All(propertySnapshots, snapshot => Assert.Equal(
+            (GameRelease.SkyrimSE, nextDirectory, nextDirectory, $"{siblingDirectory}|{nextDirectory}", true),
+            snapshot));
+    }
+
     /// <summary>
     /// Verifies that a complete Game Context projection is queued as one dispatcher action and observed coherently.
     /// </summary>
@@ -124,17 +287,19 @@ public class MainWindowViewModelTests
             @"C:\OldFallout",
             [@"C:\OldFallout"],
             AdvancedMode.Off);
-        var observedSnapshots = new List<(GameRelease? Game, string Directory, string Directories, bool Mode)>();
+        var observedSnapshots = new List<(GameRelease? Game, string Directory, string? SelectedDetected, string Directories, bool Mode)>();
         viewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(MainWindowViewModel.SelectedGame)
                 or nameof(MainWindowViewModel.GameDirectory)
+                or nameof(MainWindowViewModel.SelectedDetectedDirectory)
                 or nameof(MainWindowViewModel.DetectedDirectories)
                 or nameof(MainWindowViewModel.AdvancedMode))
             {
                 observedSnapshots.Add((
                     viewModel.SelectedGame,
                     viewModel.GameDirectory,
+                    viewModel.SelectedDetectedDirectory,
                     string.Join('|', viewModel.DetectedDirectories),
                     viewModel.AdvancedMode));
             }
@@ -150,6 +315,7 @@ public class MainWindowViewModelTests
         Assert.Equal(1, dispatcher.PostCount);
         Assert.Equal(GameRelease.Fallout4, viewModel.SelectedGame);
         Assert.Equal(@"C:\OldFallout", viewModel.GameDirectory);
+        Assert.Equal(@"C:\OldFallout", viewModel.SelectedDetectedDirectory);
         Assert.Equal([@"C:\OldFallout"], viewModel.DetectedDirectories);
         Assert.False(viewModel.AdvancedMode);
 
@@ -157,11 +323,12 @@ public class MainWindowViewModelTests
 
         Assert.Equal(GameRelease.SkyrimSE, viewModel.SelectedGame);
         Assert.Equal(string.Empty, viewModel.GameDirectory);
+        Assert.Null(viewModel.SelectedDetectedDirectory);
         Assert.Equal([@"D:\Skyrim", @"C:\Skyrim"], viewModel.DetectedDirectories);
         Assert.True(viewModel.AdvancedMode);
         Assert.NotEmpty(observedSnapshots);
         Assert.All(observedSnapshots, snapshot => Assert.Equal(
-            (GameRelease.SkyrimSE, string.Empty, @"D:\Skyrim|C:\Skyrim", true),
+            (GameRelease.SkyrimSE, string.Empty, (string?)null, @"D:\Skyrim|C:\Skyrim", true),
             snapshot));
     }
 
@@ -243,6 +410,124 @@ public class MainWindowViewModelTests
             AdvancedMode.Off);
 
         Assert.Equal([@"C:\Games\Fallout4", @"D:\Games\Fallout4"], _viewModel.DetectedDirectories);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+        Assert.Empty(notifiedProperties);
+    }
+
+    /// <summary>
+    ///     Verifies that when <see cref="MainWindowViewModel.DetectedDirectories" /> is repopulated while a non-null
+    ///     <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> survives, <c>PropertyChanged</c> is re-raised
+    ///     for <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> after repopulation completes so bound
+    ///     dropdowns recover from the collection reset.
+    /// </summary>
+    [Fact]
+    public void ApplyGameContextProjection_AvailableDirectoriesChangeWhileSelectionSurvives_RenotifiesSelectedDetectedDirectoryAfterRepopulation()
+    {
+        const string dirA = @"C:\Games\Skyrim Special Edition";
+        const string dirB = @"D:\Games\Skyrim Special Edition";
+        const string dirC = @"E:\Games\Skyrim Special Edition";
+
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            dirA,
+            [dirA, dirB],
+            AdvancedMode.Off);
+
+        var timeline = new List<string>();
+        var notifiedProperties = new List<string>();
+        string[]? directoriesWhenNotified = null;
+
+        ((INotifyCollectionChanged)_viewModel.DetectedDirectories).CollectionChanged += (_, args) =>
+        {
+            timeline.Add($"CollectionChanged:{args.Action}");
+        };
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                timeline.Add($"PropertyChanged:{args.PropertyName}");
+                notifiedProperties.Add(args.PropertyName);
+                if (args.PropertyName == nameof(MainWindowViewModel.SelectedDetectedDirectory))
+                {
+                    directoriesWhenNotified = [.. _viewModel.DetectedDirectories];
+                }
+            }
+        };
+
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            dirA,
+            [dirC, dirA],
+            AdvancedMode.Off);
+
+        Assert.Equal(dirA, _viewModel.SelectedDetectedDirectory);
+        Assert.Equal([dirC, dirA], _viewModel.DetectedDirectories);
+        Assert.Equal([nameof(MainWindowViewModel.SelectedDetectedDirectory)], notifiedProperties);
+        Assert.NotNull(directoriesWhenNotified);
+        Assert.Equal([dirC, dirA], directoriesWhenNotified);
+        Assert.Equal(
+            [
+                "CollectionChanged:Reset",
+                "CollectionChanged:Add",
+                "CollectionChanged:Add",
+                $"PropertyChanged:{nameof(MainWindowViewModel.SelectedDetectedDirectory)}"
+            ],
+            timeline);
+    }
+
+    /// <summary>
+    ///     Verifies that <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> raises no <c>PropertyChanged</c>
+    ///     notification when a projection is unchanged or when <see cref="MainWindowViewModel.DetectedDirectories" />
+    ///     changes while <see cref="MainWindowViewModel.SelectedDetectedDirectory" /> remains <see langword="null" />.
+    /// </summary>
+    [Fact]
+    public void ApplyGameContextProjection_UnchangedOrNullSelectionAcrossDirectoryListChange_DoesNotNotifySelectedDetectedDirectory()
+    {
+        const string dirA = @"C:\Games\Skyrim Special Edition";
+        const string dirB = @"D:\Games\Skyrim Special Edition";
+        const string customDirectory = @"E:\Modded\Skyrim Custom";
+
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            dirA,
+            [dirA, dirB],
+            AdvancedMode.Off);
+
+        var notifiedProperties = new List<string>();
+        _viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is not null)
+            {
+                notifiedProperties.Add(args.PropertyName);
+            }
+        };
+
+        // Re-applying the exact same projection with a non-null SelectedDetectedDirectory stays silent.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            dirA,
+            [dirA, dirB],
+            AdvancedMode.Off);
+        Assert.Equal(dirA, _viewModel.SelectedDetectedDirectory);
+        Assert.Empty(notifiedProperties);
+
+        // Switching to a custom directory drops SelectedDetectedDirectory to null.
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            customDirectory,
+            [dirA],
+            AdvancedMode.Off);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
+
+        // Changing availableDirectories while SelectedDetectedDirectory remains null stays silent.
+        notifiedProperties.Clear();
+        _viewModel.ApplyGameContextProjection(
+            GameRelease.SkyrimSE,
+            customDirectory,
+            [dirA, dirB],
+            AdvancedMode.Off);
+        Assert.Equal([dirA, dirB], _viewModel.DetectedDirectories);
+        Assert.Null(_viewModel.SelectedDetectedDirectory);
         Assert.Empty(notifiedProperties);
     }
 

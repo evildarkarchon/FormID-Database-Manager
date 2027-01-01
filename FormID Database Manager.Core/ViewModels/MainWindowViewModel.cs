@@ -121,6 +121,13 @@ public partial class MainWindowViewModel : ObservableObject
     public string GameDirectory { get; private set; } = string.Empty;
 
     /// <summary>
+    ///     Gets the projected directory from <see cref="DetectedDirectories" /> that matches the active game directory
+    ///     verbatim (<see cref="StringComparison.Ordinal" />), or <see langword="null" /> when no directory is selected
+    ///     or the active directory is a custom path outside <see cref="DetectedDirectories" />.
+    /// </summary>
+    public string? SelectedDetectedDirectory { get; private set; }
+
+    /// <summary>
     ///     Gets the projected GameRelease.
     /// </summary>
     public GameRelease? SelectedGame { get; private set; }
@@ -379,15 +386,26 @@ public partial class MainWindowViewModel : ObservableObject
         AdvancedMode advancedMode)
     {
         var presentationDirectory = gameDirectory ?? string.Empty;
+        var presentationSelectedDetectedDirectory =
+            !string.IsNullOrEmpty(gameDirectory) &&
+            availableDirectories.Contains(gameDirectory, StringComparer.Ordinal)
+                ? gameDirectory
+                : null;
         var presentationAdvancedMode = advancedMode == Services.AdvancedMode.On;
         var selectedGameChanged = SelectedGame != selectedGame;
         var gameDirectoryChanged = !string.Equals(GameDirectory, presentationDirectory, StringComparison.Ordinal);
+        var selectedDetectedDirectoryChanged = !string.Equals(
+            SelectedDetectedDirectory,
+            presentationSelectedDetectedDirectory,
+            StringComparison.Ordinal);
         var availableDirectoriesChanged = !_detectedDirectories.SequenceEqual(availableDirectories);
         var advancedModeChanged = AdvancedMode != presentationAdvancedMode;
 
-        // Update every backing value before notifications so observers always read one complete snapshot.
+        // Update every backing value before mutating DetectedDirectories or raising notifications so both
+        // CollectionChanged and PropertyChanged observers always read one complete snapshot.
         SelectedGame = selectedGame;
         GameDirectory = presentationDirectory;
+        SelectedDetectedDirectory = presentationSelectedDetectedDirectory;
         AdvancedMode = presentationAdvancedMode;
 
         if (availableDirectoriesChanged)
@@ -407,6 +425,13 @@ public partial class MainWindowViewModel : ObservableObject
         if (gameDirectoryChanged)
         {
             OnPropertyChanged(nameof(GameDirectory));
+        }
+
+        // Re-notify after repopulation when a non-null selection survived so bound dropdowns (such as Avalonia's
+        // ComboBox) restore SelectedItem after the ItemsSource Reset clears it.
+        if (selectedDetectedDirectoryChanged || (availableDirectoriesChanged && SelectedDetectedDirectory is not null))
+        {
+            OnPropertyChanged(nameof(SelectedDetectedDirectory));
         }
 
         if (advancedModeChanged)
