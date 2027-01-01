@@ -80,9 +80,10 @@ public sealed class UserWorkflow : IDisposable
     ///     The Plugin List stays a parameter rather than being built here because tests observe it directly through its
     ///     own public interface. The Game Context and Processing Run Control are built after every argument check and
     ///     before the adapter; they only store their dependencies, so building them subscribes to nothing. The
-    ///     presentation adapter subscribes to the Plugin List, and queues its first projection, as the last construction
-    ///     step, so a failed argument check never leaves a subscribed adapter behind. An unresolved default root is
-    ///     accepted rather than rejected, because it only matters to a run that needs a default, and that run reports it.
+    ///     presentation adapter subscribes to the Plugin List and performs its initial projection (inline when already
+    ///     on the UI thread, or by queuing a single coalesced drain when off-thread) as the last construction step, so
+    ///     a failed argument check never leaves a subscribed adapter behind. An unresolved default root is accepted
+    ///     rather than rejected, because it only matters to a run that needs a default, and that run reports it.
     /// </remarks>
     internal UserWorkflow(
         MainWindowViewModel viewModel,

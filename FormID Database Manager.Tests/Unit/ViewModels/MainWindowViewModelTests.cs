@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Linq;
@@ -11,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Models;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
 using Mutagen.Bethesda;
@@ -20,9 +20,6 @@ namespace FormID_Database_Manager.Tests.Unit.ViewModels;
 
 public class MainWindowViewModelTests
 {
-    private static readonly PluginListSource TestPluginSource =
-        PluginListSource.Create(GameRelease.SkyrimSE, @"C:\Games\Skyrim");
-
     private readonly MainWindowViewModel _viewModel = new(new SynchronousThreadDispatcher());
 
     #region Property Change Notification Tests
@@ -438,7 +435,7 @@ public class MainWindowViewModelTests
     [Fact]
     public void PluginFilter_HideShow_PreservesPluginListOrderInstancesAndProjectedSelection()
     {
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 7,
             pluginNames: ["First.esp", "Second.esp", "Third.esp"],
             selectedPluginNames: ["First.esp", "Third.esp"]));
@@ -468,7 +465,7 @@ public class MainWindowViewModelTests
     {
         Assert.Null(_viewModel.ProjectedMembershipVersion);
 
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 3,
             pluginNames: ["First.esp", "Second.esp"],
             selectedPluginNames: ["SECOND.ESP"]));
@@ -483,13 +480,13 @@ public class MainWindowViewModelTests
         Assert.Equal(3, _viewModel.Plugins[1].MembershipVersion);
         Assert.Equal(_viewModel.Plugins, _viewModel.FilteredPlugins);
 
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(membershipVersion: 4, pluginNames: []));
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 4, pluginNames: []));
 
         Assert.Equal(4, _viewModel.ProjectedMembershipVersion);
         Assert.Empty(_viewModel.Plugins);
         Assert.Empty(_viewModel.FilteredPlugins);
 
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(membershipVersion: 5, pluginNames: []));
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 5, pluginNames: []));
 
         Assert.Equal(5, _viewModel.ProjectedMembershipVersion);
         Assert.Empty(_viewModel.Plugins);
@@ -510,7 +507,7 @@ public class MainWindowViewModelTests
     [Fact]
     public void ApplyPluginProjection_SameVersionAndOrderedNames_UpdatesSelectionInPlaceWithoutRebuildingFilteredPlugins()
     {
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 7,
             pluginNames: ["First.esp", "Second.esp"],
             selectedPluginNames: ["First.esp"]));
@@ -523,7 +520,7 @@ public class MainWindowViewModelTests
         ((INotifyCollectionChanged)_viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
             filteredCollectionChangedCount++;
 
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 7,
             pluginNames: ["First.esp", "Second.esp"],
             selectedPluginNames: ["second.ESP"]));
@@ -544,7 +541,7 @@ public class MainWindowViewModelTests
     public void ApplyPluginProjection_DifferentVersionOrOrderedNames_ReplacesItemsAndReappliesFilter()
     {
         _viewModel.PluginFilter = "Second";
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 7,
             pluginNames: ["First.esp", "Second.esp"],
             selectedPluginNames: ["First.esp"]));
@@ -553,7 +550,7 @@ public class MainWindowViewModelTests
         Assert.Same(v7Second, Assert.Single(_viewModel.FilteredPlugins));
 
         // Same names, newer membership version must rebuild items so MembershipVersion updates.
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 8,
             pluginNames: ["First.esp", "Second.esp"],
             selectedPluginNames: ["Second.esp"]));
@@ -568,7 +565,7 @@ public class MainWindowViewModelTests
 
         // Same version, different order or casing must also rebuild items.
         _viewModel.PluginFilter = string.Empty;
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 8,
             pluginNames: ["Second.esp", "first.esp"],
             selectedPluginNames: ["First.esp"]));
@@ -588,11 +585,11 @@ public class MainWindowViewModelTests
     {
         var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
         var viewModel = new MainWindowViewModel(dispatcher);
-        viewModel.ApplyPluginProjection(CreateConfirmedPluginList(membershipVersion: 1, pluginNames: ["Old.esp"]));
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(membershipVersion: 1, pluginNames: ["Old.esp"]));
         Assert.Equal(0, dispatcher.PostCount);
 
         dispatcher.HasAccess = false;
-        viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 2,
             pluginNames: ["New.esp"],
             selectedPluginNames: ["New.esp"]));
@@ -1504,7 +1501,7 @@ public class MainWindowViewModelTests
     {
         // Arrange
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 1,
             pluginNames: ["SelectedPlugin.esp", "OtherPlugin.esp"],
             selectedPluginNames: ["SelectedPlugin.esp"]));
@@ -1535,7 +1532,7 @@ public class MainWindowViewModelTests
     [Fact]
     public void PluginFilter_ReentrantChangeDuringFilteredPluginsNotification_SettlesOnLatestFilter()
     {
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 1,
             pluginNames: ["Alpha.esp", "Beta.esp", "Gamma.esp"]));
         var reentered = false;
@@ -1563,7 +1560,7 @@ public class MainWindowViewModelTests
     [Fact]
     public void ApplyPluginProjection_ReentrantProjectionDuringFilteredPluginsNotification_SettlesOnLatestProjection()
     {
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 1,
             pluginNames: ["OldA.esp", "OldB.esp"]));
         var reentered = false;
@@ -1572,13 +1569,13 @@ public class MainWindowViewModelTests
             if (!reentered)
             {
                 reentered = true;
-                _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+                _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
                     membershipVersion: 3,
                     pluginNames: ["Final.esp"]));
             }
         };
 
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 2,
             pluginNames: ["Middle.esp"]));
 
@@ -1595,7 +1592,7 @@ public class MainWindowViewModelTests
     [Fact]
     public void PluginFilter_ExceptionInCollectionChangedHandler_AllowsSubsequentFilterUpdates()
     {
-        _viewModel.ApplyPluginProjection(CreateConfirmedPluginList(
+        _viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
             membershipVersion: 1,
             pluginNames: ["Alpha.esp", "Beta.esp"]));
         var shouldThrow = true;
@@ -1776,30 +1773,13 @@ public class MainWindowViewModelTests
     #endregion
 
     /// <summary>
-    ///     Creates a Confirmed Plugin List fixture for ViewModel projection tests.
-    /// </summary>
-    private static ConfirmedPluginList CreateConfirmedPluginList(
-        long membershipVersion,
-        IEnumerable<string> pluginNames,
-        IEnumerable<string>? selectedPluginNames = null,
-        AdvancedMode advancedMode = AdvancedMode.Off)
-    {
-        return new ConfirmedPluginList(
-            membershipVersion,
-            TestPluginSource,
-            advancedMode,
-            pluginNames.Select(static name => new PluginListEntry(name)).ToImmutableArray(),
-            (selectedPluginNames ?? []).ToImmutableArray());
-    }
-
-    /// <summary>
     ///     Publishes one ordered membership through the ViewModel's Confirmed Plugin List projection seam.
     /// </summary>
     private static void ProjectPlugins(
         MainWindowViewModel viewModel,
         params string[] pluginNames)
     {
-        viewModel.ApplyPluginProjection(CreateConfirmedPluginList(membershipVersion: 1, pluginNames: pluginNames));
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(pluginNames));
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 #nullable enable
 
 using FormID_Database_Manager.Services;
+using Mutagen.Bethesda;
 
 namespace FormID_Database_Manager.Tests.Fakes;
 
@@ -28,7 +29,8 @@ public enum PluginListConfirmationCapture
 
 /// <summary>
 ///     Builds Plugin List confirmations and Confirmed Plugin Lists as plain values, as the Plugin List would answer them,
-///     so tests of the captured inputs, admission, and Processing Run Control construct no live Plugin List.
+///     so tests of the captured inputs, admission, Processing Run Control, and ViewModel projections construct no live
+///     Plugin List.
 /// </summary>
 /// <remarks>
 ///     How each Plugin List state answers its confirmation is covered by <c>PluginListTests</c>; these values only stand
@@ -38,6 +40,14 @@ internal static class PluginListConfirmations
 {
     /// <summary>The one Plugin the available captures list.</summary>
     internal const string PluginName = "User.esp";
+
+    /// <summary>
+    ///     A synthetic Plugin List Source backed by an uncreated temporary path, for projection tests that do not depend
+    ///     on any specific game directory.
+    /// </summary>
+    private static readonly PluginListSource DefaultSource = PluginListSource.Create(
+        GameRelease.SkyrimSE,
+        Path.Combine(Path.GetTempPath(), "FormIdTests-PluginListConfirmation"));
 
     /// <summary>
     ///     Builds the confirmation a case captures for the given source.
@@ -82,17 +92,34 @@ internal static class PluginListConfirmations
     /// </summary>
     /// <param name="source">The Plugin List Source the list was confirmed against.</param>
     /// <param name="pluginNames">Every Plugin in Plugin List order.</param>
-    /// <param name="selectedPluginNames">The selected Plugins, already in Plugin List order.</param>
+    /// <param name="selectedPluginNames">The selected Plugins, already in Plugin List order; defaults to none.</param>
+    /// <param name="membershipVersion">The confirmed membership version; defaults to 1.</param>
     internal static ConfirmedPluginList ConfirmedList(
         PluginListSource source,
-        string[] pluginNames,
-        string[] selectedPluginNames)
+        IEnumerable<string> pluginNames,
+        IEnumerable<string>? selectedPluginNames = null,
+        long membershipVersion = 1)
     {
         return new ConfirmedPluginList(
-            1,
+            membershipVersion,
             source,
             AdvancedMode.Off,
             [.. pluginNames.Select(static name => new PluginListEntry(name))],
-            [.. selectedPluginNames]);
+            selectedPluginNames is null ? [] : [.. selectedPluginNames]);
+    }
+
+    /// <summary>
+    ///     Builds a Confirmed Plugin List as a plain value against a synthetic uncreated source, for projection tests
+    ///     that do not depend on a specific Plugin List Source.
+    /// </summary>
+    /// <param name="pluginNames">Every Plugin in Plugin List order.</param>
+    /// <param name="selectedPluginNames">The selected Plugins, already in Plugin List order; defaults to none.</param>
+    /// <param name="membershipVersion">The confirmed membership version; defaults to 1.</param>
+    internal static ConfirmedPluginList ConfirmedList(
+        IEnumerable<string> pluginNames,
+        IEnumerable<string>? selectedPluginNames = null,
+        long membershipVersion = 1)
+    {
+        return ConfirmedList(DefaultSource, pluginNames, selectedPluginNames, membershipVersion);
     }
 }

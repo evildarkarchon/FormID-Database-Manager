@@ -1,12 +1,11 @@
 #nullable enable
 
-using System.Collections.Immutable;
 using System.ComponentModel;
 using FormID_Database_Manager.Models;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Fakes;
 using FormID_Database_Manager.TestUtilities.Mocks;
 using FormID_Database_Manager.ViewModels;
-using Mutagen.Bethesda;
 using Xunit;
 
 namespace FormID_Database_Manager.Tests.Unit.ViewModels;
@@ -53,20 +52,9 @@ public class DataBindingTests
     public void FilteredPlugins_UpdatesWithSearchFilter()
     {
         var viewModel = new MainWindowViewModel(new SynchronousThreadDispatcher());
-        var source = PluginListSource.Create(GameRelease.SkyrimSE, @"C:\Games\Skyrim");
 
-        viewModel.ApplyPluginProjection(new ConfirmedPluginList(
-            MembershipVersion: 1,
-            Source: source,
-            AdvancedMode: AdvancedMode.On,
-            Entries:
-            [
-                new PluginListEntry("Skyrim.esm"),
-                new PluginListEntry("Update.esm"),
-                new PluginListEntry("Dawnguard.esm"),
-                new PluginListEntry("TestMod.esp")
-            ],
-            SelectedPluginNames: []));
+        viewModel.ApplyPluginProjection(PluginListConfirmations.ConfirmedList(
+            ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "TestMod.esp"]));
 
         viewModel.PluginFilter = "esm";
 
