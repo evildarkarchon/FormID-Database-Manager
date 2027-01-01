@@ -44,7 +44,7 @@ public sealed class ViewModelGameContextSinkTests
     ///     cleared state shows that clearing the selection does not reset the mode.
     /// </remarks>
     [Fact]
-    public void ReportState_CompleteThenClearedState_ReplacesTheViewModelProjectionWhole()
+    public void ReportState_MatchedCustomAndClearedStates_ReplacesTheViewModelProjectionWhole()
     {
         _sut.ReportState(new GameContextState(
             GameRelease.SkyrimSE,

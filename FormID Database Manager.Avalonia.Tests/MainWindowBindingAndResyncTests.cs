@@ -112,6 +112,75 @@ public sealed class MainWindowBindingAndResyncTests
         Assert.Equal(GameRelease.Starfield, gameComboBox.SelectedItem);
     }
 
+    /// <summary>
+    ///     Verifies that switching <c>DirectoryComboBox</c> from one detected directory to another updates Game
+    ///     Context, <c>SelectedDetectedDirectory</c>, and the displayed Plugin List with exactly one load-order
+    ///     discovery and zero spurious echo back to the workflow.
+    /// </summary>
+    [Fact]
+    public async Task DirectoryComboBox_WhenUserSelectsAnotherDetectedDirectory_UpdatesContextAndPluginListOnceWithoutEcho()
+    {
+        var probe = new InMemoryGameInstallationProbe()
+            .WithInstalledDirectories(GameRelease.SkyrimSE, SkyrimRootA, SkyrimRootB);
+        var loadOrders = ScriptedGameLoadOrders.Sequenced(
+            ScriptedDiscovery.Completes("Alpha.esp"),
+            ScriptedDiscovery.Completes("Beta.esp", "Gamma.esp"));
+
+        using var harness = new MainWindowTestHarness(probe: probe, loadOrders: loadOrders);
+        harness.Show();
+
+        await harness.UserWorkflow.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        await harness.WaitForAsync(
+            () => string.Equals(harness.ViewModel.GameDirectory, SkyrimRootA, StringComparison.Ordinal) &&
+                  harness.ViewModel.FilteredPlugins.Count == 1,
+            TestContext.Current.CancellationToken);
+
+        var directoryComboBox = harness.GetRequiredControl<ComboBox>("DirectoryComboBox");
+        var gameDirectoryTextBox = harness.GetRequiredControl<TextBox>("GameDirectoryTextBox");
+        var pluginList = harness.GetRequiredControl<ListBox>("PluginList");
+        var sourceA = PluginListSource.Create(GameRelease.SkyrimSE, SkyrimRootA);
+        var sourceB = PluginListSource.Create(GameRelease.SkyrimSE, SkyrimRootB);
+
+        Assert.Equal(SkyrimRootA, harness.ViewModel.GameDirectory);
+        Assert.Equal(SkyrimRootA, harness.ViewModel.SelectedDetectedDirectory);
+        Assert.Equal(SkyrimRootA, directoryComboBox.SelectedItem);
+        Assert.Equal(SkyrimRootA, gameDirectoryTextBox.Text);
+        Assert.Equal(["Alpha.esp"], harness.ViewModel.FilteredPlugins.Select(static item => item.Name).ToArray());
+        Assert.Equal([GameRelease.SkyrimSE], probe.InstalledDirectoryLookups);
+        Assert.Empty(probe.ProbedPaths);
+        Assert.Equal([sourceA], loadOrders.DiscoveredSources);
+
+        var selectionChangedCount = 0;
+        directoryComboBox.SelectionChanged += (_, _) => selectionChangedCount++;
+
+        // SetCurrentValue matches how Avalonia ComboBox applies user selection without detaching Mode=OneWay.
+        directoryComboBox.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, SkyrimRootB);
+        await harness.WaitForAsync(
+            () => string.Equals(harness.ViewModel.GameDirectory, SkyrimRootB, StringComparison.Ordinal) &&
+                  harness.ViewModel.FilteredPlugins.Count == 2,
+            TestContext.Current.CancellationToken);
+        harness.FlushUi();
+
+        Assert.Equal(SkyrimRootB, harness.ViewModel.GameDirectory);
+        Assert.Equal(SkyrimRootB, harness.ViewModel.SelectedDetectedDirectory);
+        Assert.Equal(SkyrimRootB, directoryComboBox.SelectedItem);
+        Assert.Equal(SkyrimRootB, gameDirectoryTextBox.Text);
+        Assert.Equal(
+            ["Beta.esp", "Gamma.esp"],
+            harness.ViewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.Equal(
+            ["Beta.esp", "Gamma.esp"],
+            harness.ViewModel.FilteredPlugins.Select(static item => item.Name).ToArray());
+        Assert.Equal(2, pluginList.ItemCount);
+        Assert.False(harness.GetPluginCheckBox("Beta.esp").IsChecked);
+        Assert.False(harness.GetPluginCheckBox("Gamma.esp").IsChecked);
+        Assert.Equal(1, selectionChangedCount);
+        Assert.Equal([GameRelease.SkyrimSE], probe.InstalledDirectoryLookups);
+        Assert.Empty(probe.ProbedPaths);
+        Assert.Equal([sourceA, sourceB], loadOrders.DiscoveredSources);
+        Assert.Empty(harness.ViewModel.ErrorMessages);
+    }
+
     [Fact]
     public async Task DirectoryComboBox_WhenSelectedDirectoryIsRefused_SnapsBackToProjectedDirectoryAndPreservesOneWayBinding()
     {
