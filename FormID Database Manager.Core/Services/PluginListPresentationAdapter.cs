@@ -8,10 +8,13 @@ namespace FormID_Database_Manager.Services;
 internal sealed class PluginListPresentationAdapter : IDisposable
 {
     private readonly IThreadDispatcher _dispatcher;
-    private readonly object _gate = new();
+    private readonly Action _drainAction;
+    private readonly Lock _gate = new();
     private readonly PluginList _pluginList;
     private readonly MainWindowViewModel _viewModel;
     private bool _disposed;
+    private bool _drainScheduled;
+    private bool _isProjecting;
     private long _lastPresentedActivityRevision = -1;
     private long _lastPresentedStateRevision = -1;
 
@@ -30,9 +33,19 @@ internal sealed class PluginListPresentationAdapter : IDisposable
         _pluginList = pluginList ?? throw new ArgumentNullException(nameof(pluginList));
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _drainAction = DrainPostedProjection;
 
         _pluginList.Changed += OnPluginListChanged;
-        QueueProjection();
+        try
+        {
+            ScheduleOrProject();
+        }
+        catch
+        {
+            // Detach and retire if initial projection or scheduling fails so a failed construction leaks no listener.
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -54,56 +67,142 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
     private void OnPluginListChanged(object? sender, EventArgs eventArgs)
     {
-        QueueProjection();
+        ScheduleOrProject();
     }
 
     /// <summary>
-    ///     Posts an invalidation callback unless disposal has already detached this presentation lifetime.
+    ///     Projects immediately on the UI thread or coalesces off-thread signals into one posted UI drain.
     /// </summary>
-    private void QueueProjection()
+    private void ScheduleOrProject()
     {
+        if (_dispatcher.CheckAccess())
+        {
+            DrainOnUiThread(clearDrainScheduled: false);
+            return;
+        }
+
         lock (_gate)
         {
-            if (_disposed)
+            if (_disposed || _drainScheduled)
             {
                 return;
             }
 
-            // Changed is only invalidation: defer reading Current until dispatcher work actually executes.
-            _dispatcher.Post(ProjectCurrent);
+            _drainScheduled = true;
+        }
+
+        try
+        {
+            // Coalesce off-thread bursts into one posted UI drain; Changed is signal-only so the drain reads
+            // PluginList.Current when it runs on the UI thread.
+            _dispatcher.Post(_drainAction);
+        }
+        catch
+        {
+            // Clear the scheduled-drain flag if Post fails so subsequent off-thread signals can retry; at worst an
+            // already-queued drain runs as a harmless no-op because state revisions are monotonic.
+            lock (_gate)
+            {
+                _drainScheduled = false;
+            }
+
+            throw;
         }
     }
 
+    private void DrainPostedProjection()
+    {
+        DrainOnUiThread(clearDrainScheduled: true);
+    }
+
     /// <summary>
-    ///     Reads and applies the latest unpublished state revision while executing on the UI dispatcher.
+    ///     Iteratively drains unpublished state revisions on the UI thread without holding <see cref="_gate" /> across
+    ///     ViewModel writes.
     /// </summary>
-    private void ProjectCurrent()
+    /// <param name="clearDrainScheduled">
+    ///     <see langword="true" /> when invoked from a posted off-thread drain callback so a concurrent off-thread
+    ///     update can schedule a follow-up drain; <see langword="false" /> for inline UI-thread calls.
+    /// </param>
+    private void DrainOnUiThread(bool clearDrainScheduled)
     {
         lock (_gate)
         {
-            if (_disposed)
+            if (clearDrainScheduled)
+            {
+                // Clear before reading PluginList.Current so an off-thread Changed racing drain exit schedules a
+                // fresh drain instead of being lost.
+                _drainScheduled = false;
+            }
+
+            // Re-entrant UI-thread Changed notifications (or a posted drain landing during an inline drain) return
+            // immediately and are picked up by the active outer loop after the current snapshot finishes.
+            if (_disposed || _isProjecting)
             {
                 return;
             }
 
-            var state = _pluginList.Current;
-            if (state.StateRevision <= _lastPresentedStateRevision)
-            {
-                return;
-            }
+            _isProjecting = true;
+        }
 
-            var hasNewActivity = state.ActivityRevision > _lastPresentedActivityRevision;
-            // Membership must be visible before its activity, and revisions commit only after every projection succeeds.
-            _viewModel.ApplyPluginProjection(state.Confirmed);
-            if (hasNewActivity)
+        try
+        {
+            while (true)
             {
-                ProjectActivity(state);
-            }
+                PluginListState state;
+                bool hasNewActivity;
+                lock (_gate)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
 
-            _lastPresentedStateRevision = state.StateRevision;
-            if (hasNewActivity)
+                    state = _pluginList.Current;
+                    if (state.StateRevision <= _lastPresentedStateRevision)
+                    {
+                        return;
+                    }
+
+                    hasNewActivity = state.ActivityRevision > _lastPresentedActivityRevision;
+                }
+
+                // Release _gate before mutating the ViewModel so notifications cannot recurse under a re-entrant lock,
+                // interleave membership/activity from different revisions, or regress presented revisions on unwind.
+                _viewModel.ApplyPluginProjection(state.Confirmed);
+                if (hasNewActivity)
+                {
+                    // Re-check disposal under _gate before writing scan Workflow Activity or Message Lists so a
+                    // Dispose() triggered during membership projection halts presentation immediately.
+                    if (IsDisposed())
+                    {
+                        return;
+                    }
+
+                    ProjectActivity(state);
+                }
+
+                lock (_gate)
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    // Commit presented revisions only after both membership and activity projection succeed.
+                    _lastPresentedStateRevision = state.StateRevision;
+                    if (hasNewActivity)
+                    {
+                        _lastPresentedActivityRevision = state.ActivityRevision;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            // Always clear the active-projection flag so a throwing ViewModel listener never wedges future drains.
+            lock (_gate)
             {
-                _lastPresentedActivityRevision = state.ActivityRevision;
+                _isProjecting = false;
             }
         }
     }
@@ -145,6 +244,11 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
             case PluginListReadyState ready:
                 ClearScanningState();
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 var pluginLabel = ready.Confirmed.AdvancedMode == AdvancedMode.On
                     ? "plugins"
                     : "non-base game plugins";
@@ -155,10 +259,20 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
             case PluginListFailedState failed:
                 ClearScanningState();
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 var message = string.IsNullOrWhiteSpace(failed.ErrorMessage)
                     ? "Unknown error"
                     : failed.ErrorMessage;
                 _viewModel.AddMessage(MessageList.Error, $"Failed to load plugins: {message}");
+                if (IsDisposed())
+                {
+                    return;
+                }
+
                 _viewModel.AddMessage(MessageList.Error, "Ensure you selected the correct game Data directory");
                 return;
 
@@ -167,6 +281,14 @@ internal sealed class PluginListPresentationAdapter : IDisposable
                     nameof(state),
                     state,
                     "Unsupported Plugin List presentation state.");
+        }
+    }
+
+    private bool IsDisposed()
+    {
+        lock (_gate)
+        {
+            return _disposed;
         }
     }
 
