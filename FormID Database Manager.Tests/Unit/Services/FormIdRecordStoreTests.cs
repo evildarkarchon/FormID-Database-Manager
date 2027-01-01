@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FormID_Database_Manager.Services;
+using FormID_Database_Manager.Tests.Helpers;
 using Microsoft.Data.Sqlite;
 using Mutagen.Bethesda;
 using Xunit;
@@ -16,6 +17,7 @@ namespace FormID_Database_Manager.Tests.Unit.Services;
 public sealed class FormIdRecordStoreTests : IDisposable
 {
     private readonly string _testDbPath = Path.Combine(Path.GetTempPath(), $"record_store_{Guid.NewGuid():N}.db");
+    private readonly FormIdDatabaseInspector _inspector;
     private readonly string _testFilesDirectory;
 
     /// <summary>
@@ -23,6 +25,7 @@ public sealed class FormIdRecordStoreTests : IDisposable
     /// </summary>
     public FormIdRecordStoreTests()
     {
+        _inspector = new FormIdDatabaseInspector(_testDbPath);
         _testFilesDirectory = Path.Combine(Path.GetTempPath(), $"record_store_files_{Guid.NewGuid():N}");
         Directory.CreateDirectory(_testFilesDirectory);
     }
@@ -70,11 +73,11 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await GetAllRecordsAsync();
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, records.Count);
-        Assert.Contains(records, record => record is { plugin: "Plugin.esp", formid: "000001", entry: "Entry1" });
-        Assert.Contains(records, record => record is { plugin: "Plugin.esp", formid: "000002", entry: "Entry2" });
+        Assert.Contains(records, record => record is { Plugin: "Plugin.esp", FormId: "000001", Entry: "Entry1" });
+        Assert.Contains(records, record => record is { Plugin: "Plugin.esp", FormId: "000002", Entry: "Entry2" });
     }
 
     [Fact]
@@ -90,12 +93,12 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken);
 
-        var records = await GetAllRecordsAsync();
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, records.Count);
-        Assert.DoesNotContain(records, record => record.entry == "OldEntry");
-        Assert.Contains(records, record => record is { plugin: "PLUGIN.ESP", formid: "000010", entry: "NewEntry" });
-        Assert.Contains(records, record => record is { plugin: "Other.esp", formid: "000002", entry: "OtherEntry" });
+        Assert.DoesNotContain(records, record => record.Entry == "OldEntry");
+        Assert.Contains(records, record => record is { Plugin: "PLUGIN.ESP", FormId: "000010", Entry: "NewEntry" });
+        Assert.Contains(records, record => record is { Plugin: "Other.esp", FormId: "000002", Entry: "OtherEntry" });
     }
 
     [Fact]
@@ -110,11 +113,11 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken);
 
-        var records = await GetAllRecordsAsync();
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, result.RecordCount);
         Assert.Single(records);
-        Assert.Contains(records, record => record is { plugin: "Plugin.esp", formid: "000001", entry: "OldEntry" });
+        Assert.Contains(records, record => record is { Plugin: "Plugin.esp", FormId: "000001", Entry: "OldEntry" });
     }
 
     /// <summary>
@@ -140,18 +143,20 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken);
 
-        var pluginRecords = await store.ReadRecordsAsync(
-            new FormIdRecordQuery { PluginName = "Plugin.esp" },
+        var pluginRecords = await _inspector.ReadRecordsByPluginAsync(
+            GameRelease.SkyrimSE,
+            "Plugin.esp",
             TestContext.Current.CancellationToken);
-        var otherRecords = await store.ReadRecordsAsync(
-            new FormIdRecordQuery { PluginName = "Other.esp" },
+        var otherRecords = await _inspector.ReadRecordsByPluginAsync(
+            GameRelease.SkyrimSE,
+            "Other.esp",
             TestContext.Current.CancellationToken);
 
         Assert.Equal(totalRecords, result.RecordCount);
         Assert.Equal(
-            written.Select(record => new FormIdStoredRecord("PLUGIN.ESP", record.FormId, record.Entry)),
+            written.Select(record => new PersistedFormIdRecord("PLUGIN.ESP", record.FormId, record.Entry)),
             pluginRecords);
-        Assert.Equal([new FormIdStoredRecord("Other.esp", "OTHER1", "OtherEntry")], otherRecords);
+        Assert.Equal([new PersistedFormIdRecord("Other.esp", "OTHER1", "OtherEntry")], otherRecords);
     }
 
     [Fact]
@@ -167,11 +172,11 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken));
 
-        var records = await GetAllRecordsAsync();
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         Assert.Single(records);
-        Assert.Contains(records, record => record is { plugin: "Plugin.esp", formid: "000001", entry: "OldEntry" });
-        Assert.DoesNotContain(records, record => record.entry == "GoodEntry");
+        Assert.Contains(records, record => record is { Plugin: "Plugin.esp", FormId: "000001", Entry: "OldEntry" });
+        Assert.DoesNotContain(records, record => record.Entry == "GoodEntry");
     }
 
     [Fact]
@@ -186,10 +191,10 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await GetAllRecordsAsync();
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
 
         Assert.Single(records);
-        Assert.Equal(specialEntry, records[0].entry);
+        Assert.Equal(specialEntry, records[0].Entry);
     }
 
     /// <summary>
@@ -207,14 +212,9 @@ public sealed class FormIdRecordStoreTests : IDisposable
 
         await store.OptimizeAsync(TestContext.Current.CancellationToken);
 
-        await using var connection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = @tableName";
-        command.Parameters.AddWithValue("@tableName", GameRelease.SkyrimSE.ToString());
-        var statisticsCount = Convert.ToInt32(
-            await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-
-        Assert.True(statisticsCount > 0);
+        Assert.True(await _inspector.HasOptimizationStatisticsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -232,17 +232,10 @@ public sealed class FormIdRecordStoreTests : IDisposable
 
         await store.DisposeAsync();
 
-        await using var connection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT COUNT(*)
-            FROM sqlite_master
-            WHERE type = 'table' AND name = 'sqlite_stat1'
-            """;
-        var statisticsTableCount = Convert.ToInt32(
-            await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal(0, statisticsTableCount);
+        Assert.False(await _inspector.TableExistsAsync("sqlite_stat1", TestContext.Current.CancellationToken));
+        Assert.False(await _inspector.HasOptimizationStatisticsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -298,15 +291,7 @@ public sealed class FormIdRecordStoreTests : IDisposable
             TestContext.Current.CancellationToken);
         await store.DisposeAsync();
 
-        await using var connection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = @table_name";
-        command.Parameters.AddWithValue("@table_name", gameRelease.ToString());
-
-        var tableName = Convert.ToString(
-            await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal(gameRelease.ToString(), tableName);
+        Assert.True(await _inspector.TableExistsAsync(gameRelease, TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -343,32 +328,19 @@ public sealed class FormIdRecordStoreTests : IDisposable
                 TestContext.Current.CancellationToken);
 
             Assert.Equal(
-                new FormIdStoredRecord("Plugin.esp", "000001", "Entry1"),
-                Assert.Single(
-                    await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken)));
+                new PersistedFormIdRecord("Plugin.esp", "000001", "Entry1"),
+                Assert.Single(await _inspector.ReadRecordsAsync(
+                    GameRelease.SkyrimSE,
+                    TestContext.Current.CancellationToken)));
         }
 
-        await using var verificationConnection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var verificationCommand = verificationConnection.CreateCommand();
-        verificationCommand.CommandText =
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = @table_name ORDER BY name";
-        verificationCommand.Parameters.AddWithValue("@table_name", tableName);
-
-        var indexes = new List<string>();
-        await using (var reader = await verificationCommand.ExecuteReaderAsync(TestContext.Current.CancellationToken))
-        {
-            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
-            {
-                indexes.Add(reader.GetString(0));
-            }
-        }
+        var indexes = await _inspector.ReadIndexNamesAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
 
         Assert.Equal([$"{tableName}_covering_idx", $"{tableName}_plugin_idx"], indexes);
 
-        verificationCommand.CommandText = "PRAGMA journal_mode";
-        verificationCommand.Parameters.Clear();
-        var journalMode = Convert.ToString(
-            await verificationCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+        var journalMode = await _inspector.ReadJournalModeAsync(TestContext.Current.CancellationToken);
         Assert.Equal("wal", journalMode, ignoreCase: true);
     }
 
@@ -381,6 +353,7 @@ public sealed class FormIdRecordStoreTests : IDisposable
     {
         var missingDirectory = Path.Combine(_testFilesDirectory, "missing", "nested");
         var databasePath = Path.Combine(missingDirectory, "records.db");
+        var inspector = new FormIdDatabaseInspector(databasePath);
         Assert.False(Directory.Exists(missingDirectory));
 
         await using (var store = await FormIdRecordStore.OpenAsync(
@@ -395,12 +368,12 @@ public sealed class FormIdRecordStoreTests : IDisposable
                 [new FormIdRecord("000001", "Entry1")],
                 UpdateMode.Append,
                 TestContext.Current.CancellationToken);
-            var records = await store.ReadRecordsAsync(
-                FormIdRecordQuery.All,
+            var records = await inspector.ReadRecordsAsync(
+                GameRelease.SkyrimSE,
                 TestContext.Current.CancellationToken);
 
             var record = Assert.Single(records);
-            Assert.Equal(new FormIdStoredRecord("Plugin.esp", "000001", "Entry1"), record);
+            Assert.Equal(new PersistedFormIdRecord("Plugin.esp", "000001", "Entry1"), record);
         }
 
         Assert.True(File.Exists(databasePath));
@@ -422,12 +395,12 @@ public sealed class FormIdRecordStoreTests : IDisposable
         }
 
         await using var reopenedStore = await OpenStoreAsync();
-        var records = await reopenedStore.ReadRecordsAsync(
-            FormIdRecordQuery.All,
+        var records = await _inspector.ReadRecordsAsync(
+            GameRelease.SkyrimSE,
             TestContext.Current.CancellationToken);
 
         var record = Assert.Single(records);
-        Assert.Equal(new FormIdStoredRecord("Plugin.esp", "000001", "Entry1"), record);
+        Assert.Equal(new PersistedFormIdRecord("Plugin.esp", "000001", "Entry1"), record);
     }
 
     /// <summary>
@@ -448,22 +421,7 @@ public sealed class FormIdRecordStoreTests : IDisposable
             TestContext.Current.CancellationToken);
         await falloutStore.DisposeAsync();
 
-        await using var connection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = @"
-            SELECT name
-            FROM sqlite_master
-            WHERE type = 'table' AND name IN (@skyrim_table, @fallout_table)
-            ORDER BY name";
-        command.Parameters.AddWithValue("@skyrim_table", GameRelease.SkyrimSE.ToString());
-        command.Parameters.AddWithValue("@fallout_table", GameRelease.Fallout4.ToString());
-
-        var tables = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
-        while (await reader.ReadAsync(TestContext.Current.CancellationToken))
-        {
-            tables.Add(reader.GetString(0));
-        }
+        var tables = await _inspector.ReadTableNamesAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal([GameRelease.Fallout4.ToString(), GameRelease.SkyrimSE.ToString()], tables);
     }
@@ -482,16 +440,14 @@ public sealed class FormIdRecordStoreTests : IDisposable
             GameRelease.SkyrimSE,
             cancellationSource.Token));
 
-        await using var connection = await OpenUnpooledDatabaseConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @table_name";
-        command.Parameters.AddWithValue("@table_name", GameRelease.SkyrimSE.ToString());
-
-        var selectedTableCount = Convert.ToInt64(
-            await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal(0, selectedTableCount);
+        // A pre-cancelled open may exit before SQLite creates the file; FormIdDatabaseInspector opens ReadOnly
+        // and fails loudly on missing files, so check schema absence only if a file was created on disk.
+        if (File.Exists(_testDbPath))
+        {
+            Assert.False(await _inspector.TableExistsAsync(
+                GameRelease.SkyrimSE,
+                TestContext.Current.CancellationToken));
+        }
     }
 
     /// <summary>
@@ -516,21 +472,15 @@ public sealed class FormIdRecordStoreTests : IDisposable
         Assert.Equal(1, exception.SqliteErrorCode);
         Assert.Contains(coveringIndexName, exception.Message, StringComparison.Ordinal);
 
-        await using (var verificationConnection = await OpenUnpooledDatabaseConnectionAsync())
+        Assert.False(await _inspector.TableExistsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken));
+
+        await using (var cleanupConnection = await OpenUnpooledDatabaseConnectionAsync())
         {
-            await using var verificationCommand = verificationConnection.CreateCommand();
-            verificationCommand.CommandText =
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @table_name";
-            verificationCommand.Parameters.AddWithValue("@table_name", GameRelease.SkyrimSE.ToString());
-
-            var selectedTableCount = Convert.ToInt64(
-                await verificationCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken));
-
-            Assert.Equal(0, selectedTableCount);
-
-            verificationCommand.CommandText = $"DROP TABLE {coveringIndexName}";
-            verificationCommand.Parameters.Clear();
-            await verificationCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            await using var cleanupCommand = cleanupConnection.CreateCommand();
+            cleanupCommand.CommandText = $"DROP TABLE {coveringIndexName}";
+            await cleanupCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
         await using var reopenedStore = await OpenStoreAsync();
@@ -541,56 +491,6 @@ public sealed class FormIdRecordStoreTests : IDisposable
             TestContext.Current.CancellationToken);
 
         Assert.Equal(1, writeResult.RecordCount);
-    }
-
-    [Fact]
-    public async Task ReadRecordsAsync_PluginQuery_MatchesPluginCaseInsensitively()
-    {
-        await using var store = await OpenStoreAsync();
-        await store.WritePluginAsync(
-            "Plugin.esp",
-            [new FormIdRecord("000001", "Entry1"), new FormIdRecord("000002", "Entry2")],
-            UpdateMode.Append,
-            TestContext.Current.CancellationToken);
-        await store.WritePluginAsync(
-            "Other.esp",
-            [new FormIdRecord("000003", "OtherEntry")],
-            UpdateMode.Append,
-            TestContext.Current.CancellationToken);
-
-        var records = await store.ReadRecordsAsync(
-            new FormIdRecordQuery { PluginName = "PLUGIN.ESP" },
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(2, records.Count);
-        Assert.All(records, record => Assert.Equal("Plugin.esp", record.Plugin));
-    }
-
-    [Fact]
-    public async Task ReadPluginsWithEntriesAsync_ReturnsCaseInsensitiveDistinctPlugins()
-    {
-        await using var store = await OpenStoreAsync();
-        await store.WritePluginAsync(
-            "Plugin.esp",
-            [new FormIdRecord("000001", "Entry1")],
-            UpdateMode.Append,
-            TestContext.Current.CancellationToken);
-        await store.WritePluginAsync(
-            "PLUGIN.ESP",
-            [new FormIdRecord("000002", "Entry2")],
-            UpdateMode.Append,
-            TestContext.Current.CancellationToken);
-        await store.WritePluginAsync(
-            "Other.esp",
-            [new FormIdRecord("000003", "OtherEntry")],
-            UpdateMode.Append,
-            TestContext.Current.CancellationToken);
-
-        var plugins = await store.ReadPluginsWithEntriesAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(2, plugins.Count);
-        Assert.Contains("plugin.esp", plugins);
-        Assert.Contains("Other.esp", plugins);
     }
 
     /// <summary>
@@ -608,11 +508,11 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(
             [
-                new FormIdStoredRecord("Plugin1.esp", "000001", "OldEntry"),
-                new FormIdStoredRecord("Plugin1.esp", "000002", "NewEntry")
+                new PersistedFormIdRecord("Plugin1.esp", "000001", "OldEntry"),
+                new PersistedFormIdRecord("Plugin1.esp", "000002", "NewEntry")
             ],
             records);
     }
@@ -640,13 +540,13 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(
             [
-                new FormIdStoredRecord("Untouched.esp", "000003", "UntouchedEntry"),
-                new FormIdStoredRecord("PLUGIN1.ESP", "000010", "NewEntry1"),
-                new FormIdStoredRecord("plugin1.esp", "000011", "NewEntry2"),
-                new FormIdStoredRecord("BrandNewPlugin.esp", "000020", "BrandNewEntry")
+                new PersistedFormIdRecord("Untouched.esp", "000003", "UntouchedEntry"),
+                new PersistedFormIdRecord("PLUGIN1.ESP", "000010", "NewEntry1"),
+                new PersistedFormIdRecord("plugin1.esp", "000011", "NewEntry2"),
+                new PersistedFormIdRecord("BrandNewPlugin.esp", "000020", "BrandNewEntry")
             ],
             records);
     }
@@ -674,14 +574,14 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(
             [
-                new FormIdStoredRecord("First.esp", "000010", "First1"),
-                new FormIdStoredRecord("FIRST.ESP", "000011", "First2"),
-                new FormIdStoredRecord("first.esp", "000012", "First3"),
-                new FormIdStoredRecord("Second.esp", "000020", "Second1"),
-                new FormIdStoredRecord("Second.esp", "000021", "Second2")
+                new PersistedFormIdRecord("First.esp", "000010", "First1"),
+                new PersistedFormIdRecord("FIRST.ESP", "000011", "First2"),
+                new PersistedFormIdRecord("first.esp", "000012", "First3"),
+                new PersistedFormIdRecord("Second.esp", "000020", "Second1"),
+                new PersistedFormIdRecord("Second.esp", "000021", "Second2")
             ],
             records);
     }
@@ -702,10 +602,13 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(totalRows, records.Count);
-        Assert.Equal(new FormIdStoredRecord("Plugin.esp", "000000", "Entry0"), records[0]);
-        Assert.Equal(new FormIdStoredRecord("Plugin.esp", "002773", "Entry10099"), records[^1]);
+        Assert.Equal(
+            totalRows,
+            await _inspector.CountRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken));
+        Assert.Equal(new PersistedFormIdRecord("Plugin.esp", "000000", "Entry0"), records[0]);
+        Assert.Equal(new PersistedFormIdRecord("Plugin.esp", "002773", "Entry10099"), records[^1]);
     }
 
     /// <summary>
@@ -725,12 +628,14 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
-        var plugins = await store.ReadPluginsWithEntriesAsync(TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
+        var plugins = await _inspector.ReadDistinctPluginsAsync(
+            GameRelease.SkyrimSE,
+            TestContext.Current.CancellationToken);
         Assert.Equal(pluginCount, records.Count);
         Assert.Equal(pluginCount, plugins.Count);
-        Assert.Equal(new FormIdStoredRecord("Plugin0000.esp", "000000", "Entry0"), records[0]);
-        Assert.Equal(new FormIdStoredRecord("Plugin0511.esp", "0001FF", "Entry511"), records[^1]);
+        Assert.Equal(new PersistedFormIdRecord("Plugin0000.esp", "000000", "Entry0"), records[0]);
+        Assert.Equal(new PersistedFormIdRecord("Plugin0511.esp", "0001FF", "Entry511"), records[^1]);
     }
 
     /// <summary>
@@ -756,11 +661,11 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.ReplacePluginRecords,
             TestContext.Current.CancellationToken));
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(
             [
-                new FormIdStoredRecord("Plugin1.esp", "000001", "OldPlugin1"),
-                new FormIdStoredRecord("Plugin2.esp", "000020", "NewPlugin2")
+                new PersistedFormIdRecord("Plugin1.esp", "000001", "OldPlugin1"),
+                new PersistedFormIdRecord("Plugin2.esp", "000020", "NewPlugin2")
             ],
             records);
     }
@@ -798,13 +703,13 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
         Assert.Equal(
             [
-                new FormIdStoredRecord("Plugin1.esp", "000001", "OldPlugin1"),
-                new FormIdStoredRecord("Plugin2.esp", "000002", "OldPlugin2"),
-                new FormIdStoredRecord("Plugin3.esp", "000030", "NewPlugin3"),
-                new FormIdStoredRecord("Fresh.esp", "FFFFFF", "FreshEntry")
+                new PersistedFormIdRecord("Plugin1.esp", "000001", "OldPlugin1"),
+                new PersistedFormIdRecord("Plugin2.esp", "000002", "OldPlugin2"),
+                new PersistedFormIdRecord("Plugin3.esp", "000030", "NewPlugin3"),
+                new PersistedFormIdRecord("Fresh.esp", "FFFFFF", "FreshEntry")
             ],
             records);
     }
@@ -841,15 +746,15 @@ public sealed class FormIdRecordStoreTests : IDisposable
             UpdateMode.Append,
             cancellationSource.Token));
 
-        Assert.Empty(await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken));
+        Assert.Empty(await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken));
 
         await writer.WriteTextRowsAsync(
             StreamRowsAsync([new FormIdTextRow("Fresh.esp", "FFFFFF", "FreshEntry")]),
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
-        Assert.Equal(new FormIdStoredRecord("Fresh.esp", "FFFFFF", "FreshEntry"), Assert.Single(records));
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
+        Assert.Equal(new PersistedFormIdRecord("Fresh.esp", "FFFFFF", "FreshEntry"), Assert.Single(records));
     }
 
     /// <summary>
@@ -882,15 +787,15 @@ public sealed class FormIdRecordStoreTests : IDisposable
             TestContext.Current.CancellationToken));
         Assert.Same(streamFailure, thrown);
 
-        Assert.Empty(await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken));
+        Assert.Empty(await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken));
 
         await writer.WriteTextRowsAsync(
             StreamRowsAsync([new FormIdTextRow("Fresh.esp", "FFFFFF", "FreshEntry")]),
             UpdateMode.Append,
             TestContext.Current.CancellationToken);
 
-        var records = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
-        Assert.Equal(new FormIdStoredRecord("Fresh.esp", "FFFFFF", "FreshEntry"), Assert.Single(records));
+        var records = await _inspector.ReadRecordsAsync(GameRelease.SkyrimSE, TestContext.Current.CancellationToken);
+        Assert.Equal(new PersistedFormIdRecord("Fresh.esp", "FFFFFF", "FreshEntry"), Assert.Single(records));
     }
 
     /// <summary>
@@ -970,7 +875,8 @@ public sealed class FormIdRecordStoreTests : IDisposable
     }
 
     /// <summary>
-    ///     Opens an unpooled connection for independent persisted-database setup or verification in Store tests.
+    ///     Opens an unpooled connection for raw write-side schema setup, failing insert triggers, and
+    ///     guarded-transaction failure injection in Store tests.
     /// </summary>
     /// <returns>An open connection that the caller must dispose.</returns>
     private async Task<SqliteConnection> OpenUnpooledDatabaseConnectionAsync()
@@ -1017,20 +923,6 @@ public sealed class FormIdRecordStoreTests : IDisposable
                 SELECT RAISE(FAIL, 'bad entry');
             END;";
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-    }
-
-    private async Task<List<(string plugin, string formid, string entry)>> GetAllRecordsAsync()
-    {
-        var records = new List<(string plugin, string formid, string entry)>();
-        await using var store = await OpenStoreAsync();
-        var storedRecords = await store.ReadRecordsAsync(FormIdRecordQuery.All, TestContext.Current.CancellationToken);
-
-        foreach (var record in storedRecords)
-        {
-            records.Add((record.Plugin!, record.FormId!, record.Entry!));
-        }
-
-        return records;
     }
 
     /// <summary>
