@@ -91,7 +91,7 @@
                         AutomationProperties.Name="Detected installed directory"
                         ItemsSource="{Binding DetectedDirectories}"
                         PlaceholderText="Detected directories"
-                        SelectedItem="{Binding GameDirectory, Mode=OneWay}"
+                        SelectedItem="{Binding SelectedDetectedDirectory, Mode=OneWay}"
                         SelectionChanged="DirectoryComboBox_SelectionChanged"
                         TabIndex="2" />
                     <Button
