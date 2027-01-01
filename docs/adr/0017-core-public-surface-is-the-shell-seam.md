@@ -180,3 +180,11 @@ from WinUI-specific phrasing to a framework-neutral desktop shell contract:
 > (#179). `MainWindowViewModel.FilteredPlugins` (`public ReadOnlyObservableCollection<PluginListItem>`) remains the
 > sole public read-only Plugin collection exposed to desktop shells, and `CoreProjectBoundaryTests` pins both shapes
 > by reflection.
+
+> *Note (2027-01-01):* `MainWindowViewModel`'s writable shell seam is pinned by reflection in
+> `CoreProjectBoundaryTests` (#183): `DryRun`, `PluginFilter`, and `UpdateMode` are its exact closed set of
+> public-settable properties; `DatabasePath` and `FormIdListPath` are narrowed to `public get` / `internal set`
+> (matching `PluginListItem` so desktop shells can only bind them one-way while `UserWorkflow`,
+> `ViewModelProcessingRunControlSink`, and test assemblies continue writing them through `InternalsVisibleTo`); and
+> the zero-caller public flags `IsGameSelected` and `HasMultipleDirectories` (together with the unreachable
+> `_detectedDirectories.CollectionChanged` listener and projection-guard field) are retired.
