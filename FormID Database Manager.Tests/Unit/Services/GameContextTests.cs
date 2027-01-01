@@ -490,6 +490,7 @@ public sealed class GameContextTests : IDisposable
         await lookupStarted.Task;
 
         var directorySelection = sut.SelectDetectedDirectoryAsync(manualDirectory);
+        await discovery.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         AssertReports(expectedReports);
         Assert.Equal(@"D:\Games\Skyrim\Data", Assert.Single(Refreshes).DataDirectory);
@@ -626,17 +627,9 @@ public sealed class GameContextTests : IDisposable
         var held = ScriptedDiscovery.Held();
         _gameInstallationProbe.WithInstalledDirectories(GameRelease.SkyrimSE, GameDirectory);
         var sut = CreateSut(ScriptedGameLoadOrders.Sequenced(held));
-        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        PluginList.Changed += (_, _) =>
-        {
-            if (PluginList.Current is PluginListRefreshingState)
-            {
-                refreshStarted.TrySetResult();
-            }
-        };
 
         var selection = sut.SelectGameReleaseAsync(GameRelease.SkyrimSE);
-        await refreshStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         Assert.IsType<PluginListRefreshingState>(PluginList.Current);
         Assert.Single(Refreshes);
 

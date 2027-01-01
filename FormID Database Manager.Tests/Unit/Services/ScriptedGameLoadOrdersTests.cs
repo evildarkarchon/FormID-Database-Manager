@@ -166,6 +166,7 @@ public sealed class ScriptedGameLoadOrdersTests
 
         var refresh = sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         var loading = Assert.IsType<PluginListRefreshingState>(sut.Current);
         Assert.Null(loading.Confirmed);
@@ -193,6 +194,7 @@ public sealed class ScriptedGameLoadOrdersTests
 
         var refresh = sut.RefreshAsync(source,
             TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         var refreshing = Assert.IsType<PluginListRefreshingState>(sut.Current);
         Assert.Same(confirmed, refreshing.Confirmed);
@@ -205,6 +207,9 @@ public sealed class ScriptedGameLoadOrdersTests
         Assert.Equal(["Kept.esp", "Added.esp"], EntryNames(sut.Current.Confirmed));
     }
 
+    /// <summary>
+    ///     Verifies failing a held discovery with a custom detail publishes Failed with that detail.
+    /// </summary>
     [Fact]
     public async Task RefreshAsync_HeldDiscoveryFailed_PublishesFailedStateWithSuppliedDetail()
     {
@@ -213,6 +218,7 @@ public sealed class ScriptedGameLoadOrdersTests
         var source = CreateSource();
 
         var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         Assert.IsType<PluginListRefreshingState>(sut.Current);
 
         held.Fail("plugins.txt could not be read.");
@@ -224,6 +230,10 @@ public sealed class ScriptedGameLoadOrdersTests
         Assert.Equal(source, failed.Source);
     }
 
+    /// <summary>
+    ///     Verifies failing a held discovery without an explicit message publishes Failed with a non-blank default
+    ///     detail.
+    /// </summary>
     [Fact]
     public async Task RefreshAsync_HeldDiscoveryFailedWithDefaultMessage_PublishesFailedState()
     {
@@ -232,6 +242,7 @@ public sealed class ScriptedGameLoadOrdersTests
         var source = CreateSource();
 
         var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         held.Fail();
         await refresh;
@@ -240,6 +251,9 @@ public sealed class ScriptedGameLoadOrdersTests
         Assert.False(string.IsNullOrWhiteSpace(failed.ErrorMessage));
     }
 
+    /// <summary>
+    ///     Verifies faulting a held discovery publishes Faulted and propagates the supplied exception.
+    /// </summary>
     [Fact]
     public async Task RefreshAsync_HeldDiscoveryFaulted_PublishesFaultedStateAndPropagates()
     {
@@ -249,6 +263,7 @@ public sealed class ScriptedGameLoadOrdersTests
         var source = CreateSource();
 
         var refresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         held.Fault(fault);
         var thrown = await Assert.ThrowsAsync<IOException>(() => refresh);
@@ -259,6 +274,11 @@ public sealed class ScriptedGameLoadOrdersTests
         Assert.Equal(source, faulted.Source);
     }
 
+    /// <summary>
+    ///     Verifies reusing the same single-use held discovery across a second refresh faults loudly with
+    ///     <see cref="InvalidOperationException" /> for both cooperative and non-cooperative holds.
+    /// </summary>
+    /// <param name="ignoreCancellation">Whether to test a non-cooperative held discovery.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -269,6 +289,7 @@ public sealed class ScriptedGameLoadOrdersTests
         var source = CreateSource();
 
         var firstRefresh = sut.RefreshAsync(source, TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         held.Complete("First.esp");
         await firstRefresh;
 
@@ -410,12 +431,14 @@ public sealed class ScriptedGameLoadOrdersTests
     ///     Verifies resolving a held discovery more than once fails loudly with InvalidOperationException for every
     ///     first/second resolution method combination.
     /// </summary>
+    /// <param name="firstResolution">The resolution method applied first to the started held discovery.</param>
     [Theory]
-    [InlineData("Complete")]
-    [InlineData("Fail")]
-    [InlineData("Cancel")]
-    [InlineData("Fault")]
-    public async Task HeldDiscovery_SecondResolutionAfterFirst_ThrowsInvalidOperation(string firstResolution)
+    [InlineData(HeldResolutionKind.Complete)]
+    [InlineData(HeldResolutionKind.Fail)]
+    [InlineData(HeldResolutionKind.Cancel)]
+    [InlineData(HeldResolutionKind.Fault)]
+    public async Task HeldDiscovery_SecondResolutionAfterFirst_ThrowsInvalidOperation(
+        HeldResolutionKind firstResolution)
     {
         var held = ScriptedDiscovery.Held();
         using var sut = new PluginList(ScriptedGameLoadOrders.Sequenced(held));
@@ -424,16 +447,16 @@ public sealed class ScriptedGameLoadOrdersTests
 
         switch (firstResolution)
         {
-            case "Complete":
+            case HeldResolutionKind.Complete:
                 held.Complete("First.esp");
                 break;
-            case "Fail":
+            case HeldResolutionKind.Fail:
                 held.Fail("first failure");
                 break;
-            case "Cancel":
+            case HeldResolutionKind.Cancel:
                 held.Cancel();
                 break;
-            case "Fault":
+            case HeldResolutionKind.Fault:
                 held.Fault(new IOException("first fault"));
                 break;
             default:
@@ -520,6 +543,11 @@ public sealed class ScriptedGameLoadOrdersTests
         Assert.Equal(["Done.esp"], discovered.PluginNames);
     }
 
+    /// <summary>
+    ///     Verifies null progress updates or Plugin sets passed to
+    ///     <see cref="ScriptedDiscovery.ReportsProgressThenCompletes" /> are rejected with
+    ///     <see cref="ArgumentNullException" />.
+    /// </summary>
     [Fact]
     public void ReportsProgressThenCompletes_NullArguments_ThrowsArgumentNull()
     {
@@ -639,6 +667,7 @@ public sealed class ScriptedGameLoadOrdersTests
             ScriptedDiscovery.Completes("Newer.esp")));
         var olderRefresh = sut.RefreshAsync(CreateSource(),
             TestContext.Current.CancellationToken);
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
 
         await sut.RefreshAsync(CreateSource(),
             TestContext.Current.CancellationToken);
@@ -767,6 +796,24 @@ public sealed class ScriptedGameLoadOrdersTests
 
         Assert.Equal(terminalState, sut.Current.GetType().Name);
         Assert.Same(confirmed, sut.Current.Confirmed);
+    }
+
+    /// <summary>
+    ///     The resolution method used to end a <see cref="HeldDiscovery" />.
+    /// </summary>
+    public enum HeldResolutionKind
+    {
+        /// <summary>Resolves the held discovery with a Plugin set via <see cref="HeldDiscovery.Complete" />.</summary>
+        Complete,
+
+        /// <summary>Resolves the held discovery with an expected local-access failure via <see cref="HeldDiscovery.Fail" />.</summary>
+        Fail,
+
+        /// <summary>Cancels the held discovery with its captured token via <see cref="HeldDiscovery.Cancel" />.</summary>
+        Cancel,
+
+        /// <summary>Faults the held discovery with an exception via <see cref="HeldDiscovery.Fault" />.</summary>
+        Fault
     }
 
     /// <summary>

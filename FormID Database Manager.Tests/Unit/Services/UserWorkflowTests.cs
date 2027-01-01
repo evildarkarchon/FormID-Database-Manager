@@ -523,6 +523,7 @@ public sealed class UserWorkflowTests : IDisposable
             [ProcessingRunPresentation.Render(RunRejectionReason.PluginListLoading).Text],
             _viewModel.ErrorMessages);
 
+        await held.Started.WaitAsync(TestContext.Current.CancellationToken);
         held.Complete("New.esp");
         await transition;
     }
