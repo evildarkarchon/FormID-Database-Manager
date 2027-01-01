@@ -530,6 +530,308 @@ public sealed class PluginListPresentationAdapterTests
         Assert.Single(viewModel.InformationMessages);
     }
 
+    /// <summary>
+    ///     Verifies UI-thread construction, refresh, selection, Advanced Mode, and invalidation project inline with
+    ///     zero dispatcher posts.
+    /// </summary>
+    [Fact]
+    public async Task Projection_UiThreadChanges_ProjectsInlineWithoutPosting()
+    {
+        var discovery = new SequencedPluginListGameLoadOrders(
+            PluginListGameLoadOrdersStub.Discovered(["Skyrim.esm", "User.esp"]));
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.Equal(0, dispatcher.PendingCount);
+        Assert.Null(viewModel.ProjectedMembershipVersion);
+
+        await pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.Equal(["User.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.Single(viewModel.InformationMessages);
+
+        var initialVersion = pluginList.Current.Confirmed!.MembershipVersion;
+        pluginList.Apply(new PluginSelectionByNameIntent(initialVersion, "User.esp", true));
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.True(Assert.Single(viewModel.Plugins).IsSelected);
+
+        pluginList.SetAdvancedMode(AdvancedMode.On);
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.Equal(["Skyrim.esm", "User.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+
+        pluginList.Invalidate();
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.Empty(viewModel.Plugins);
+        Assert.Null(viewModel.ProjectedMembershipVersion);
+    }
+
+    /// <summary>
+    ///     Verifies rapid off-thread discovery bursts coalesce into a single scheduled dispatcher drain that projects
+    ///     the latest authoritative state.
+    /// </summary>
+    [Fact]
+    public async Task Changed_OffThreadBurst_CoalescesIntoSinglePostedDrain()
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        Assert.Equal(1, dispatcher.PostCount);
+        Assert.True(dispatcher.RunNext());
+
+        var postCountBeforeBurst = dispatcher.PostCount;
+        var refresh = pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Emit multiple progress signals and completion before any UI drain runs.
+        discovery.ReportProgress(1, 10);
+        discovery.ReportProgress(5, 10);
+        discovery.ReportProgress(9, 10);
+        discovery.Complete("Alpha.esp", "Beta.esp");
+        await refresh;
+
+        Assert.Equal(postCountBeforeBurst + 1, dispatcher.PostCount);
+        Assert.Equal(1, dispatcher.PendingCount);
+        Assert.Empty(viewModel.Plugins);
+
+        Assert.True(dispatcher.RunNext());
+        Assert.Equal(0, dispatcher.PendingCount);
+        Assert.Equal(["Alpha.esp", "Beta.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.False(viewModel.IsProgressVisible);
+        Assert.Equal(["Loaded 2 non-base game plugins"], viewModel.InformationMessages);
+
+        // A subsequent off-thread signal after the drain completes must schedule a fresh drain.
+        var version = pluginList.Current.Confirmed!.MembershipVersion;
+        pluginList.Apply(new PluginSelectionByNameIntent(version, "Beta.esp", true));
+        Assert.Equal(postCountBeforeBurst + 2, dispatcher.PostCount);
+        Assert.True(dispatcher.RunNext());
+        Assert.True(viewModel.Plugins[1].IsSelected);
+    }
+
+    /// <summary>
+    ///     Verifies a failing off-thread dispatcher post clears the scheduled-drain flag before rethrowing so a
+    ///     subsequent signal can schedule a drain and project the latest state.
+    /// </summary>
+    [Fact]
+    public async Task Changed_WhenOffThreadPostThrows_ClearsScheduledFlagAndRetriesOnNextSignal()
+    {
+        var discovery = new SequencedPluginListGameLoadOrders(
+            PluginListGameLoadOrdersStub.Discovered(["Alpha.esp", "Beta.esp"]));
+        using var pluginList = new PluginList(discovery);
+        var innerDispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var dispatcher = new FaultingThreadDispatcher(innerDispatcher);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        await pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        var version = pluginList.Current.Confirmed!.MembershipVersion;
+
+        innerDispatcher.HasAccess = false;
+        var expectedException = new InvalidOperationException("Transient dispatcher post failure.");
+        dispatcher.NextPostException = expectedException;
+
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            pluginList.Apply(new PluginSelectionByNameIntent(version, "Alpha.esp", true)));
+
+        Assert.Same(expectedException, thrown);
+        Assert.Equal(0, innerDispatcher.PendingCount);
+        Assert.False(viewModel.Plugins[0].IsSelected);
+
+        // Next off-thread signal must be able to schedule a drain and catch up both authoritative selections.
+        pluginList.Apply(new PluginSelectionByNameIntent(version, "Beta.esp", true));
+
+        Assert.Equal(1, innerDispatcher.PendingCount);
+        Assert.True(innerDispatcher.RunNext());
+        Assert.True(viewModel.Plugins[0].IsSelected);
+        Assert.True(viewModel.Plugins[1].IsSelected);
+    }
+
+    /// <summary>
+    ///     Verifies a re-entrant UI-thread Changed raised during a ViewModel notification drains iteratively after
+    ///     the current snapshot finishes, preserving membership-before-activity ordering without regressing revisions.
+    /// </summary>
+    [Fact]
+    public async Task Projection_ReentrantUiThreadChangedDuringNotification_DrainsIterativelyWithoutRevisionRegression()
+    {
+        var discovery = new SequencedPluginListGameLoadOrders(
+            PluginListGameLoadOrdersStub.Discovered(["Alpha.esp"]),
+            PluginListGameLoadOrdersStub.LocalAccessFailure("same-source failure"));
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        var source = PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory);
+
+        var timeline = new List<string>();
+        var reentered = false;
+        Task? nestedRefresh = null;
+
+        ((INotifyCollectionChanged)viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+        {
+            if (reentered || viewModel.FilteredPlugins.Count != 1)
+            {
+                return;
+            }
+
+            reentered = true;
+            timeline.Add($"membership:{viewModel.FilteredPlugins[0].Name}");
+            // Sequenced discovery completes synchronously on this thread, publishing Refreshing and Failed re-entrantly.
+            nestedRefresh = pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+        };
+
+        ((INotifyCollectionChanged)viewModel.InformationMessages).CollectionChanged += (_, _) =>
+        {
+            timeline.Add($"info:{viewModel.InformationMessages[^1]}|errors:{viewModel.ErrorMessages.Count}");
+        };
+
+        ((INotifyCollectionChanged)viewModel.ErrorMessages).CollectionChanged += (_, _) =>
+        {
+            timeline.Add($"error:{viewModel.ErrorMessages[^1]}|info:{viewModel.InformationMessages.Count}");
+        };
+
+        await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+        Assert.NotNull(nestedRefresh);
+        await nestedRefresh;
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.Equal(
+            [
+                "membership:Alpha.esp",
+                "info:Loaded 1 non-base game plugins|errors:0",
+                "error:Failed to load plugins: same-source failure|info:1",
+                "error:Ensure you selected the correct game Data directory|info:1"
+            ],
+            timeline);
+
+        // Selection-only update preserves ActivityRevision; if the outer call had regressed presented revisions back
+        // to the Ready snapshot, this would replay the Failed error messages a second time.
+        var version = pluginList.Current.Confirmed!.MembershipVersion;
+        pluginList.Apply(new PluginSelectionByNameIntent(version, "Alpha.esp", true));
+
+        Assert.Equal(0, dispatcher.PostCount);
+        Assert.True(Assert.Single(viewModel.Plugins).IsSelected);
+        Assert.Equal(2, viewModel.ErrorMessages.Count);
+        Assert.Single(viewModel.InformationMessages);
+    }
+
+    /// <summary>
+    ///     Verifies disposing the adapter during membership projection immediately prevents activity and Message List
+    ///     writes and terminates the drain loop.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_CalledDuringMembershipProjection_PreventsActivityAndMessageWritesAndExitsLoop()
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: true);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        var refresh = pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        discovery.ReportProgress(1, 4);
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Scanning plugins... (1/4)", viewModel.ProgressStatus);
+        Assert.Equal(25, viewModel.ProgressValue);
+
+        var disposedDuringMembership = false;
+        ((INotifyCollectionChanged)viewModel.FilteredPlugins).CollectionChanged += (_, _) =>
+        {
+            if (disposedDuringMembership || viewModel.FilteredPlugins.Count != 1)
+            {
+                return;
+            }
+
+            disposedDuringMembership = true;
+            sut.Dispose();
+            // Advance PluginList revision right after Dispose so a non-exiting drain loop would apply it.
+            pluginList.Apply(new PluginSelectionByNameIntent(
+                pluginList.Current.Confirmed!.MembershipVersion,
+                "Alpha.esp",
+                true));
+        };
+
+        discovery.Complete("Alpha.esp");
+        await refresh;
+
+        Assert.True(disposedDuringMembership);
+        Assert.True(viewModel.IsProgressVisible);
+        Assert.Equal("Scanning plugins... (1/4)", viewModel.ProgressStatus);
+        Assert.Equal(25, viewModel.ProgressValue);
+        Assert.Empty(viewModel.InformationMessages);
+        Assert.False(Assert.Single(viewModel.Plugins).IsSelected);
+
+        pluginList.Invalidate();
+        Assert.Single(viewModel.Plugins);
+    }
+
+    /// <summary>
+    ///     Verifies an exception thrown during activity projection prevents premature revision commit and resets
+    ///     active-projection state so subsequent signals recover cleanly.
+    /// </summary>
+    [Fact]
+    public async Task Projection_WhenActivityProjectionThrows_DoesNotCommitRevisionsAndAllowsSubsequentDrain()
+    {
+        var discovery = new ControlledPluginListGameLoadOrders();
+        using var pluginList = new PluginList(discovery);
+        var dispatcher = new RecordingThreadDispatcher(hasAccess: false);
+        var viewModel = new MainWindowViewModel(dispatcher);
+        using var sut = new PluginListPresentationAdapter(pluginList, viewModel, dispatcher);
+        Assert.True(dispatcher.RunNext());
+
+        var refresh = pluginList.RefreshAsync(
+            PluginListSource.Create(GameRelease.SkyrimSE, discovery.GameDirectory),
+            TestContext.Current.CancellationToken);
+        await discovery.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(dispatcher.RunNext());
+        Assert.True(viewModel.IsProgressVisible);
+
+        discovery.Complete("Alpha.esp");
+        await refresh;
+        Assert.Equal(1, dispatcher.PendingCount);
+
+        var throwOnce = true;
+        var expectedException = new InvalidOperationException("Simulated listener failure during activity clear.");
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (throwOnce && args.PropertyName == nameof(MainWindowViewModel.IsProgressVisible))
+            {
+                throwOnce = false;
+                throw expectedException;
+            }
+        };
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => dispatcher.RunNext());
+        Assert.Same(expectedException, thrown);
+        Assert.Equal(["Alpha.esp"], viewModel.Plugins.Select(static item => item.Name).ToArray());
+        Assert.Empty(viewModel.InformationMessages);
+
+        // Selection-only update preserves Ready's ActivityRevision: because Ready's revisions did not commit when
+        // ClearScanningState threw and the active-projection flag reset in finally, the next UI-thread signal applies
+        // both the selection and the uncommitted Ready activity.
+        dispatcher.HasAccess = true;
+        var version = pluginList.Current.Confirmed!.MembershipVersion;
+        pluginList.Apply(new PluginSelectionByNameIntent(version, "Alpha.esp", true));
+
+        Assert.True(Assert.Single(viewModel.Plugins).IsSelected);
+        Assert.False(viewModel.IsProgressVisible);
+        Assert.Equal(["Loaded 1 non-base game plugins"], viewModel.InformationMessages);
+    }
+
     private sealed class SequencedPluginListGameLoadOrders(params AvailablePluginsDiscoveryResult[] results)
         : PluginListGameLoadOrdersStub
     {
@@ -629,6 +931,27 @@ public sealed class PluginListPresentationAdapterTests
         public void CompleteOlder(params string[] pluginNames)
         {
             _olderResult.SetResult(Discovered(pluginNames));
+        }
+    }
+
+    private sealed class FaultingThreadDispatcher(RecordingThreadDispatcher inner) : IThreadDispatcher
+    {
+        public Exception? NextPostException { get; set; }
+
+        public void Post(Action action)
+        {
+            if (NextPostException is { } exception)
+            {
+                NextPostException = null;
+                throw exception;
+            }
+
+            inner.Post(action);
+        }
+
+        public bool CheckAccess()
+        {
+            return inner.CheckAccess();
         }
     }
 }

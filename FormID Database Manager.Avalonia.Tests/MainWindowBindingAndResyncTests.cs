@@ -1,3 +1,5 @@
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using FormID_Database_Manager.Services;
@@ -327,6 +329,63 @@ public sealed class MainWindowBindingAndResyncTests
         dispatcher.Drain();
         harness.FlushUi();
         Assert.Equal(2, harness.ViewModel.Plugins.Count);
+    }
+
+    [Fact]
+    public async Task PluginCheckBox_WhenClickedOnUiThread_TransitionsOnceWithoutIntermediateSnapBack()
+    {
+        var probe = new InMemoryGameInstallationProbe()
+            .WithInstalledDirectories(GameRelease.SkyrimSE, SkyrimRootA);
+        var loadOrders = ScriptedGameLoadOrders.Fixed("Alpha.esp", "Beta.esp");
+
+        using var harness = new MainWindowTestHarness(probe: probe, loadOrders: loadOrders);
+        harness.Show();
+
+        await harness.UserWorkflow.SelectGameReleaseAsync(GameRelease.SkyrimSE);
+        await harness.WaitForAsync(
+            () => harness.ViewModel.Plugins.Count == 2,
+            TestContext.Current.CancellationToken);
+
+        var betaItem = harness.ViewModel.Plugins[1];
+        var betaCheckBox = harness.GetPluginCheckBox("Beta.esp");
+        var peer = ControlAutomationPeer.CreatePeerForElement(betaCheckBox);
+        var toggleProvider = Assert.IsAssignableFrom<IToggleProvider>(peer);
+        Assert.False(betaItem.IsSelected);
+        Assert.False(betaCheckBox.IsChecked);
+
+        var observedStates = new List<bool?>();
+        betaCheckBox.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == ToggleButton.IsCheckedProperty)
+            {
+                observedStates.Add((bool?)args.NewValue);
+            }
+        };
+
+        // Toggle false -> true and verify immediate inline projection BEFORE flushing the Avalonia dispatcher queue.
+        toggleProvider.Toggle();
+
+        Assert.Equal([true], observedStates);
+        Assert.True(betaCheckBox.IsChecked);
+        Assert.True(betaItem.IsSelected);
+
+        harness.FlushUi();
+        Assert.Equal([true], observedStates);
+        Assert.True(betaCheckBox.IsChecked);
+        Assert.True(betaItem.IsSelected);
+
+        // Toggle true -> false and verify the same single transition with zero snap-back before FlushUi().
+        observedStates.Clear();
+        toggleProvider.Toggle();
+
+        Assert.Equal([false], observedStates);
+        Assert.False(betaCheckBox.IsChecked);
+        Assert.False(betaItem.IsSelected);
+
+        harness.FlushUi();
+        Assert.Equal([false], observedStates);
+        Assert.False(betaCheckBox.IsChecked);
+        Assert.False(betaItem.IsSelected);
     }
 
     [Fact]
