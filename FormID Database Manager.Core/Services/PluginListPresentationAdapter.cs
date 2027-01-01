@@ -1,4 +1,3 @@
-using FormID_Database_Manager.Models;
 using FormID_Database_Manager.ViewModels;
 
 namespace FormID_Database_Manager.Services;
@@ -95,7 +94,7 @@ internal sealed class PluginListPresentationAdapter : IDisposable
 
             var hasNewActivity = state.ActivityRevision > _lastPresentedActivityRevision;
             // Membership must be visible before its activity, and revisions commit only after every projection succeeds.
-            ProjectPlugins(state.Confirmed);
+            _viewModel.ApplyPluginProjection(state.Confirmed);
             if (hasNewActivity)
             {
                 ProjectActivity(state);
@@ -107,78 +106,6 @@ internal sealed class PluginListPresentationAdapter : IDisposable
                 _lastPresentedActivityRevision = state.ActivityRevision;
             }
         }
-    }
-
-    /// <summary>
-    ///     Replaces changed membership projections and updates selection in place for selection-only revisions.
-    /// </summary>
-    /// <param name="confirmed">The optional confirmed membership to project.</param>
-    private void ProjectPlugins(ConfirmedPluginList? confirmed)
-    {
-        if (confirmed is null)
-        {
-            _viewModel.ReplacePluginProjection(null, []);
-            return;
-        }
-
-        var selectedNames = new HashSet<string>(confirmed.SelectedPluginNames, StringComparer.OrdinalIgnoreCase);
-        if (ProjectionMatches(confirmed))
-        {
-            foreach (var projected in _viewModel.Plugins)
-            {
-                projected.IsSelected = selectedNames.Contains(projected.Name);
-            }
-
-            return;
-        }
-
-        var projectedItems = new List<PluginListItem>(confirmed.Entries.Length);
-        foreach (var entry in confirmed.Entries)
-        {
-            projectedItems.Add(new PluginListItem
-            {
-                Name = entry.Name,
-                IsSelected = selectedNames.Contains(entry.Name),
-                MembershipVersion = confirmed.MembershipVersion
-            });
-        }
-
-        _viewModel.ReplacePluginProjection(confirmed.MembershipVersion, projectedItems);
-    }
-
-    /// <summary>
-    ///     Tests whether the current projection represents the same ordered membership and version.
-    /// </summary>
-    /// <param name="confirmed">The confirmed membership being projected.</param>
-    /// <returns>
-    ///     <see langword="true" /> when the ViewModel's recorded projected membership version is
-    ///     <paramref name="confirmed" />'s and its items match that membership in order, so only projected selection can
-    ///     differ.
-    /// </returns>
-    /// <remarks>
-    ///     The recorded version is compared first because the items alone cannot identify an empty membership: with zero
-    ///     items the per-item check never runs, and an empty-to-empty refresh would otherwise leave the recorded version
-    ///     stale.
-    /// </remarks>
-    private bool ProjectionMatches(ConfirmedPluginList confirmed)
-    {
-        if (_viewModel.ProjectedMembershipVersion != confirmed.MembershipVersion ||
-            _viewModel.Plugins.Count != confirmed.Entries.Length)
-        {
-            return false;
-        }
-
-        for (var index = 0; index < confirmed.Entries.Length; index++)
-        {
-            var projected = _viewModel.Plugins[index];
-            if (projected.MembershipVersion != confirmed.MembershipVersion ||
-                !string.Equals(projected.Name, confirmed.Entries[index].Name, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>

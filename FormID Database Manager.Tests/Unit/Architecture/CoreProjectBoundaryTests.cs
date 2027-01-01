@@ -204,7 +204,8 @@ public class CoreProjectBoundaryTests
 
     /// <summary>
     ///     Verifies that desktop shells can only read the complete Game Context projection, its stable directory
-    ///     collection, and the Workflow Activity channel derived from the two projected activity facts.
+    ///     collection, the filtered Plugin collection, and the Workflow Activity channel derived from the two projected
+    ///     activity facts.
     /// </summary>
     /// <param name="propertyName">The projected property whose public shape is verified.</param>
     /// <remarks>
@@ -218,6 +219,7 @@ public class CoreProjectBoundaryTests
     [InlineData(nameof(MainWindowViewModel.GameDirectory))]
     [InlineData(nameof(MainWindowViewModel.AdvancedMode))]
     [InlineData(nameof(MainWindowViewModel.DetectedDirectories))]
+    [InlineData(nameof(MainWindowViewModel.FilteredPlugins))]
     [InlineData(nameof(MainWindowViewModel.ProgressStatus))]
     [InlineData(nameof(MainWindowViewModel.ProgressValue))]
     [InlineData(nameof(MainWindowViewModel.IsProgressVisible))]
@@ -879,15 +881,31 @@ public class CoreProjectBoundaryTests
     }
 
     /// <summary>
-    ///     Verifies <see cref="MainWindowViewModel.Plugins" /> is exposed only as a read-only projection and no public
-    ///     method accepts a mutable plugin collection.
+    ///     Verifies <see cref="MainWindowViewModel.FilteredPlugins" /> is the sole public read-only Plugin collection
+    ///     (without a consumer-accessible setter), <see cref="MainWindowViewModel.Plugins" /> is an internal read-only
+    ///     collection, and no public method accepts a mutable plugin collection (ADR-0017).
     /// </summary>
     [Fact]
     public void MainWindowViewModel_PluginsContract_ExposesOnlyReadOnlyCollection()
     {
-        var pluginsProperty = typeof(MainWindowViewModel).GetProperty(nameof(MainWindowViewModel.Plugins));
+        var filteredPluginsProperty = typeof(MainWindowViewModel)
+            .GetProperty(nameof(MainWindowViewModel.FilteredPlugins), BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(filteredPluginsProperty);
+        Assert.Equal(typeof(ReadOnlyObservableCollection<PluginListItem>), filteredPluginsProperty.PropertyType);
+        Assert.NotNull(filteredPluginsProperty.GetMethod);
+        Assert.True(filteredPluginsProperty.GetMethod.IsPublic);
+        Assert.True(filteredPluginsProperty.SetMethod is null or { IsPrivate: true });
+
+        Assert.Null(typeof(MainWindowViewModel)
+            .GetProperty(nameof(MainWindowViewModel.Plugins), BindingFlags.Instance | BindingFlags.Public));
+
+        var pluginsProperty = typeof(MainWindowViewModel)
+            .GetProperty(nameof(MainWindowViewModel.Plugins), BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(pluginsProperty);
-        Assert.Equal(typeof(ReadOnlyObservableCollection<PluginListItem>), pluginsProperty.PropertyType);
+        Assert.Equal(typeof(IReadOnlyList<PluginListItem>), pluginsProperty.PropertyType);
+        Assert.NotNull(pluginsProperty.GetMethod);
+        Assert.True(pluginsProperty.GetMethod.IsAssembly);
+        Assert.True(pluginsProperty.SetMethod is null or { IsPrivate: true });
 
         var publicMethodsWithMutablePluginCollections = typeof(MainWindowViewModel)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)
