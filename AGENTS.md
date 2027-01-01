@@ -137,6 +137,11 @@ renaming Core members or changing project boundaries. In particular:
   (`FormID_Database_Manager.Tests.Helpers`, unpooled `SqliteOpenMode.ReadOnly`); use raw SQLite only for
   write-side schema setup, failure injection, raw workloads, or persistent timeout-bound concurrent reader tests.
 - Tests must not depend on an installed game. Supply an in-memory `IGameInstallationProbe`.
+- Drive `PluginList` discovery in tests through `ScriptedGameLoadOrders` (with `ScriptedDiscovery` and `HeldDiscovery`)
+  in `FormID Database Manager.TestUtilities`, the single shared Game Load Order discovery test adapter across Core and
+  Avalonia test suites; keep it immutable after construction, default to cooperative `ScriptedDiscovery.Held()`, and
+  reserve `HeldIgnoringCancellation()` for tests specifically verifying non-cooperative late signals. Keep
+  selected-Plugin preparation fakes (such as `RecordingPreparedGameLoadOrders`) separate for `PluginIngestion` tests.
 - Name tests `MethodName_StateUnderTest_ExpectedBehavior`.
 - Database, Integration, and Performance test collections in `FormID Database Manager.Tests` run without
   parallelization, and headless UI tests run non-parallel in `FormID Database Manager.Avalonia.Tests`

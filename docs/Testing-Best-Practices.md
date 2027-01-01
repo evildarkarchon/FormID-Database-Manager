@@ -119,6 +119,59 @@ var probe = new InMemoryGameInstallationProbe()
 var gameInstallations = new GameInstallations(probe);
 ```
 
+For `PluginList` discovery across Core, integration, load, and Avalonia headless tests, use `ScriptedGameLoadOrders`
+(with `ScriptedDiscovery` and `HeldDiscovery`) as the single shared Game Load Order discovery test adapter instead of
+writing local `IGameLoadOrders` stubs. `ScriptedGameLoadOrders` implements `IGameLoadOrders` directly, rejects
+`PrepareSelectedPlugins` with `InvalidOperationException` so discovery tests never cross into the Plugin Ingestion role
+(ADR-0008), records every started discovery's `PluginListSource` in the thread-safe `DiscoveredSources` snapshot
+property, and stays immutable after construction.
+
+Choose the factory that states the test's expectation:
+
+- `ScriptedGameLoadOrders.Fixed(params string[] pluginNames)` — repeats one completed ordered Plugin set for every
+  discovery.
+- `ScriptedGameLoadOrders.Sequenced(params ScriptedDiscovery[] steps)` — runs one scripted step per discovery in order
+  and faults with `InvalidOperationException` if discoveries exceed the script.
+- `ScriptedGameLoadOrders.Unexpected()` — faults any attempted discovery with `InvalidOperationException` while still
+  recording the source in `DiscoveredSources`, for tests where Game Load Order discovery must not occur.
+
+Compose sequenced runs from `ScriptedDiscovery` steps:
+
+- Immediate / self-completing steps: `Completes(params string[] pluginNames)`, `Fails(string errorMessage = ...)`
+  (expected local-access failure), `Cancels()` (waits for cancellation of its discovery token),
+  `Faults(Exception? exception = null)` (unexpected exception), and
+  `ReportsProgressThenCompletes(IReadOnlyList<(int Scanned, int Total)> updates, params string[] pluginNames)` (yields
+  asynchronously, checks cancellation, emits each raw `(Scanned, Total)` progress update inside
+  `DiscoverAvailablePluginsAsync` so observer failures fault the discovery task, and then completes).
+- Interactive single-use `HeldDiscovery` steps: use cooperative `ScriptedDiscovery.Held()` by default so superseding
+  refreshes, disposal, or caller cancellation cancel the in-flight task just like production `GameLoadOrders`. Reserve
+  opt-in non-cooperative `ScriptedDiscovery.HeldIgnoringCancellation()` for tests that explicitly verify late progress,
+  late completion or failure after retirement or caller cancellation, or throwing cancellation callbacks. Await
+  `held.Started` before inspecting captured `GameRelease`, `CanonicalDataDirectory`, `Progress`, or `CancellationToken`,
+  calling `ReportProgress(scannedCount, totalCount)`, or resolving with `Complete(...)`, `Fail(...)`, `Cancel()`, or
+  `Fault(...)`.
+
+```csharp
+var held = ScriptedDiscovery.Held();
+var loadOrders = ScriptedGameLoadOrders.Sequenced(
+    ScriptedDiscovery.Completes("First.esp"),
+    held);
+using var pluginList = new PluginList(loadOrders);
+
+await pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+var refresh = pluginList.RefreshAsync(source, TestContext.Current.CancellationToken);
+await held.Started.WaitAsync(TestContext.Current.CancellationToken);
+
+held.ReportProgress(1, 2);
+held.Complete("First.esp", "Second.esp");
+await refresh;
+
+Assert.Equal([source, source], loadOrders.DiscoveredSources);
+```
+
+Keep selected-Plugin preparation fakes (such as `RecordingPreparedGameLoadOrders` and the preparation fakes in
+`PluginIngestionTests`) separate for Plugin Ingestion tests rather than mixing preparation into `ScriptedGameLoadOrders`.
+
 ### 5. Test Data Management
 
 Store test data in the appropriate directories:

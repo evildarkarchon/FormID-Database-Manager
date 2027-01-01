@@ -107,7 +107,54 @@ public sealed class ScriptedGameLoadOrdersTests
                 ["User.esp"],
                 TestContext.Current.CancellationToken));
 
-        Assert.Contains("prepare selected Plugins", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal("Plugin List must not prepare selected Plugins.", thrown.Message);
+    }
+
+    /// <summary>
+    ///     Verifies <see cref="ScriptedGameLoadOrders.DiscoveredSources" /> records started discoveries in order and
+    ///     returns point-in-time snapshots unaffected by later discoveries.
+    /// </summary>
+    [Fact]
+    public async Task DiscoveredSources_MultipleDiscoveries_ReturnsPointInTimeSnapshotsInStartOrder()
+    {
+        var loadOrders = ScriptedGameLoadOrders.Fixed("User.esp");
+        using var sut = new PluginList(loadOrders);
+        var firstSource = CreateSource();
+        var secondSource = PluginListSource.Create(
+            GameRelease.Fallout4,
+            Path.Combine(Path.GetTempPath(), $"scripted-game-load-orders-{Guid.NewGuid():N}"));
+
+        var beforeAnyDiscovery = loadOrders.DiscoveredSources;
+        Assert.Empty(beforeAnyDiscovery);
+
+        await sut.RefreshAsync(firstSource, TestContext.Current.CancellationToken);
+        var afterFirstDiscovery = loadOrders.DiscoveredSources;
+
+        await sut.RefreshAsync(secondSource, TestContext.Current.CancellationToken);
+        var afterSecondDiscovery = loadOrders.DiscoveredSources;
+
+        Assert.Empty(beforeAnyDiscovery);
+        Assert.Equal([firstSource], afterFirstDiscovery);
+        Assert.Equal([firstSource, secondSource], afterSecondDiscovery);
+    }
+
+    /// <summary>
+    ///     Verifies null Plugin sets and blank local-access failure messages are rejected loudly across immediate and
+    ///     held scripted steps.
+    /// </summary>
+    [Fact]
+    public void ScriptedDiscovery_InvalidResultArguments_ThrowArgumentExceptions()
+    {
+        var held = ScriptedDiscovery.Held();
+
+        Assert.Throws<ArgumentNullException>(() => ScriptedDiscovery.Completes(null!));
+        Assert.Throws<ArgumentNullException>(() => held.Complete(null!));
+        Assert.Throws<ArgumentNullException>(() => ScriptedDiscovery.Fails(null!));
+        Assert.Throws<ArgumentException>(() => ScriptedDiscovery.Fails(string.Empty));
+        Assert.Throws<ArgumentException>(() => ScriptedDiscovery.Fails("   "));
+        Assert.Throws<ArgumentNullException>(() => held.Fail(null!));
+        Assert.Throws<ArgumentException>(() => held.Fail(string.Empty));
+        Assert.Throws<ArgumentException>(() => held.Fail("   "));
     }
 
     [Fact]
