@@ -87,6 +87,8 @@ Store's own read code.
   verify persisted state independently through `FormIdDatabaseInspector`.
 - Architecture verification pins production `Microsoft.Data.Sqlite` use to the Store, pins `FormIdRecordStore`'s
   non-private instance surface 1:1 to `IFormIdRecordStoreSession` plus static `OpenAsync` and
-  `RunGuardedTransactionAsync`, and rejects the retired setup and query types.
+  `RunGuardedTransactionAsync`, and asserts in `CoreProjectBoundaryTests` that the retired query types
+  (`FormIdStoredRecord` and `FormIdRecordQuery`) do not exist in Core — an explicit, narrow Store-boundary exception to
+  ADR-0017's general rule against retired-type tombstones (#186).
 - Processing Runs continue to observe explicit optimization success, failure, and cancellation semantics.
 - Tests that need SQLite implementation access must remain inspection or workload clients rather than alternate setup owners.

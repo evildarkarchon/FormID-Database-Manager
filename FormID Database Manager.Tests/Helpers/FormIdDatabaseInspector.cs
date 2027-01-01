@@ -102,14 +102,8 @@ internal sealed class FormIdDatabaseInspector
         command.CommandText =
             $"SELECT DISTINCT plugin FROM {tableName} WHERE plugin IS NOT NULL ORDER BY plugin COLLATE NOCASE";
 
-        var plugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            plugins.Add(reader.GetString(0));
-        }
-
-        return plugins;
+        var plugins = await ReadStringsCoreAsync(command, cancellationToken).ConfigureAwait(false);
+        return new HashSet<string>(plugins, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -145,14 +139,7 @@ internal sealed class FormIdDatabaseInspector
         command.CommandText =
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
 
-        var tables = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            tables.Add(reader.GetString(0));
-        }
-
-        return tables;
+        return await ReadStringsCoreAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -205,14 +192,7 @@ internal sealed class FormIdDatabaseInspector
             "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = @table_name ORDER BY name";
         command.Parameters.AddWithValue("@table_name", tableName);
 
-        var indexes = new List<string>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            indexes.Add(reader.GetString(0));
-        }
-
-        return indexes;
+        return await ReadStringsCoreAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -303,6 +283,20 @@ internal sealed class FormIdDatabaseInspector
         }
 
         return records;
+    }
+
+    private static async Task<IReadOnlyList<string>> ReadStringsCoreAsync(
+        SqliteCommand command,
+        CancellationToken cancellationToken)
+    {
+        var values = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            values.Add(reader.GetString(0));
+        }
+
+        return values;
     }
 
     private static async Task<bool> TableExistsCoreAsync(

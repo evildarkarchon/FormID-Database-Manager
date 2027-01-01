@@ -115,7 +115,7 @@ public class DatabaseIntegrationTests : IDisposable
             await using var transaction = connection.BeginTransaction();
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
-            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry) 
+            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry)
                                VALUES (@plugin, @formid, @entry)";
 
             for (var i = 0; i < 100; i++)
@@ -352,7 +352,7 @@ public class DatabaseIntegrationTests : IDisposable
             await using var transaction = connection.BeginTransaction();
             await using var cmd = connection.CreateCommand();
             cmd.Transaction = transaction;
-            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry) 
+            cmd.CommandText = $@"INSERT INTO {tableName} (plugin, formid, entry)
                                VALUES (@plugin, @formid, @entry)";
 
             var pluginParam = new SqliteParameter("@plugin", SqliteType.Text);

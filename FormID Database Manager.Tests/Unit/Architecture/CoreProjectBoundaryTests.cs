@@ -988,11 +988,9 @@ public class CoreProjectBoundaryTests
         Assert.True(nonPrivateStaticMethods[0].IsPublic);
         Assert.True(nonPrivateStaticMethods[1].IsAssembly);
 
-        var coreAssembly = storeType.Assembly;
-        Assert.Null(coreAssembly.GetType("FormID_Database_Manager.Services.FormIdStoredRecord"));
-        Assert.Null(coreAssembly.GetType("FormID_Database_Manager.Services.FormIdRecordQuery"));
+        // Narrow Store-boundary exception to ADR-0017's retired-tombstone rule (ADR-0001, #186).
         Assert.DoesNotContain(
-            coreAssembly.GetTypes(),
+            storeType.Assembly.GetTypes(),
             static type => type.Name is "FormIdStoredRecord" or "FormIdRecordQuery");
     }
 
